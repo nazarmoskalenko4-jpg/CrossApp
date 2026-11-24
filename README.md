@@ -1,47 +1,54 @@
-## Лабораторна робота 7: Звіти через LINQ to Objects
+## Лабораторна робота 8: async/await, скасування, доменні винятки, unit-тести Core
 
 * **Домен:** Замовлення (`Order`, `OrderLine`, `OrderStatus`).
-* **Звіти:** логіка винесена у `Core.Reports.ReportService`, результати повертаються у вигляді незмінних DTO-рекордів (`OrderReportLine`, `GroupSummary`, `OrderLineJoinDto`).
+* **Асинхронний ввід-вивід:** реалізовано контракт `IOrderImporter` та клас `JsonOrderImporter` із використанням `FileStream(..., useAsync: true)` і `JsonSerializer.DeserializeAsync` без обгорток `Task.Run`.
+* **Кооперативне скасування:** `CancellationToken` передається по всьому ланцюжку (`Cli` → `OrderService.ImportAsync` / `ImportStreamAsync` → `JsonOrderImporter.LoadAsync` / `StreamAsync`) та перевіряється в циклах через `ThrowIfCancellationRequested()`.
+* **Доменні винятки:** додано `DomainException` для порушень бізнес-правил (наприклад, повторне підтвердження замовлення, додавання рядків у не-чернетку, невалідні дані при імпорті). Перевірки вхідних аргументів залишаються на `ArgumentException` / `ArgumentOutOfRangeException`.
+* **Unit-тести (`tests/Core.Tests`):** xUnit-проєкт із посиланням лише на `Core` (13 тестів: інваріанти, розрахунок суми, доменні винятки, подія `Changed`, звіти з `[Theory]`/`[InlineData]` та детермінований топ-N, скасування, битий тимчасовий файл із видаленням у `finally`).
 
-### Перелік запитів (ReportService)
-1. `ExpensiveOrders(threshold)` — Які замовлення перевищують задану суму? Використані оператори: `Where`, `OrderBy`, `ThenBy`, `Select`.
-2. `TopByTotal(n)` — Які N замовлень мають найбільший чек? Використані оператори: `OrderByDescending`, `ThenBy`, `Take`, `Select`.
-3. `ByStatus()` — Як розподіляються замовлення та їх сумарна вартість за статусами? Використані оператори: `GroupBy`, `Select`, `OrderByDescending`, `Count`, `Sum`.
-4. `Totals()` — Які загальні підсумкові показники замовлень? Використані оператори: `Sum`, `Average`, `Max`.
-5. `JoinedOrderLines()` — *(Додаткове)* Зведення даних замовлень та їхніх рядків через `Join`.
+### Додаткові завдання
+1. **Потоковий імпорт:** метод `StreamAsync` у `JsonOrderImporter` повертає `IAsyncEnumerable<Order>` з атрибутом `[EnumeratorCancellation]`, а `OrderService.ImportStreamAsync` обробляє записи через `await foreach`.
+2. **Зв'язані токени:** у `Cli` використано `CancellationTokenSource.CreateLinkedTokenSource(userCts.Token, timeoutCts.Token)` для одночасної підтримки `Ctrl+C` та таймауту (`--timeout`), що також підтверджено окремим тестом `ImportAsync_LinkedTokens_TimeoutTriggersCancellation`.
+3. **Прогрес імпорту:** підтримка `IProgress<int>` у `OrderService` із відображенням відсотків (або кількості оброблених записів у потоковому режимі) в консолі `Cli`.
+4. **Покриття коду:** налаштовано збір звіту через `XPlat Code Coverage` (`coverlet.collector`).
 
-### Відкладене виконання (Deferred Execution)
-Запити у LINQ (як-от `Where`) описують умову, але не виконуються негайно. Обчислення відбувається лише під час перебирання результату (наприклад, виклику `Count()` або `ToList()`). У демо-коді перший виклик `query.Count()` проходить колекцію і повертає `4`. Потім ми додаємо нове замовлення до джерела. Оскільки запит відкладений, повторний виклик `query.Count()` знову проходить по колекції і бачить уже `5` елементів. Виклик `ToList()` фіксує результати у незалежний знімок, тому його `Count` не змінюється навіть після подальшого видалення елемента з джерела.
+---
 
-### Методний синтаксис (Method) vs Синтаксис запитів (Query)
-У межах додаткового завдання №3 реалізовано метод `ByStatusQuerySyntax`. 
-* **Методний синтаксис** (`source.GroupBy(...).Select(...)`) добре читається зліва направо, зручний для простих фільтрів і дозволяє легко додавати кастомні екстеншни. 
-* **Синтаксис запитів** (`from ... group ... into ... select`) краще читається, коли запит має складні з'єднання (`Join`) або потребує багаторазового доступу до проміжних змінних групи. У домені замовлень групування за статусом виглядає інтуїтивно зрозуміліше саме в синтаксисі запитів через ключове слово `into`.
+### Запуск тестів та покриття
 
-### Запуск (CLI команди)
+# 1. Запуск усіх unit-тестів (двічі поспіль дають однаковий результат без спільного стану)
+```
+dotnet test
+```
+# 2. Запуск тестів зі збором покриття коду (формує coverage.cobertura.xml)
+```
+dotnet test --collect:"XPlat Code Coverage"
+```
 
-Основні підкоманди звітів:
-# 1. Топ-5 замовлень за сумою (з другим ключем сортування)
+---
+
+### Запуск CLI (імпорт, скасування, обробка помилок)
+
+# 1. Асинхронний імпорт JSON-файлу (з відображенням прогресу у %)
 ```
-dotnet run --project src/Cli -- report-top
+dotnet run --project src/Cli -- --file data/sample.json
 ```
-# 2. Замовлення від 15 000 грн (фільтрація)
+# 2. Потоковий імпорт через IAsyncEnumerable / await foreach
 ```
-dotnet run --project src/Cli -- report-high
+dotnet run --project src/Cli -- --file data/sample.json --stream
 ```
-# 3. Групування замовлень за статусом (кількість та сумарна вартість)
+# 3. Перевірка скасування через таймаут (зв'язані токени, у секундах)
 ```
-dotnet run --project src/Cli -- report-groups
+dotnet run --project src/Cli -- --file data/sample.json --timeout 1
 ```
-# 4. Підсумкові агрегати (всього позицій, загальна сума, середнє, макс)
+# 4. Перевірка скасування вручну
+Запустіть імпорт великого файлу та натисніть Ctrl+C під час виконання — застосунок коректно обробить OperationCanceledException і виведе:
+
+Plaintext
+Імпорт скасовано.
+# 5. Перевірка обробки помилок
+Зіпсований запис у файлі (наприклад, від'ємна ціна в data/sample.json): виводить Дані відхилено: Запис 4: ... без стектрейсу.
+Відсутній файл:
 ```
-dotnet run --project src/Cli -- report-sum
-```
-# 5. Зведений звіт (Join) — з'єднання замовлень та їхніх рядків
-```
-dotnet run --project src/Cli -- report-join
-```
-# 6. Тест продуктивності — порівняння часу виконання на 100 000 записів із ToList та без нього
-```
-dotnet run --project src/Cli -- report-perf
+dotnet run --project src/Cli -- --file data/not_found.json
 ```

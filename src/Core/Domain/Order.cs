@@ -31,7 +31,7 @@ public sealed class Order
     public void AddLine(string name, decimal price, int quantity)
     {
         if (Status != OrderStatus.Draft)
-            throw new InvalidOperationException($"Замовлення {Id} не в статусі чернетки. Додавання рядків заборонено.");
+            throw new DomainException($"Замовлення {Id} не в статусі чернетки. Додавання рядків заборонено.");
 
         _lines.Add(OrderLine.Create(name, price, quantity));
     }
@@ -39,18 +39,17 @@ public sealed class Order
     public void Confirm()
     {
         if (_lines.Count == 0)
-            throw new InvalidOperationException($"Замовлення {Id} порожнє, його не можна підтвердити.");
+            throw new DomainException($"Замовлення {Id} порожнє, його не можна підтвердити.");
 
         Status = Status switch
         {
             OrderStatus.Draft => OrderStatus.Confirmed,
-            OrderStatus.Confirmed => throw new InvalidOperationException($"Замовлення {Id} вже підтверджене."),
-            OrderStatus.Cancelled => throw new InvalidOperationException($"Замовлення {Id} скасоване, його не можна підтвердити."),
+            OrderStatus.Confirmed => throw new DomainException($"Замовлення {Id} вже підтверджено."),
+            OrderStatus.Cancelled => throw new DomainException($"Замовлення {Id} скасовано, його не можна підтвердити."),
             _ => throw new NotImplementedException()
         };
     }
 
-    // Мапінг всього агрегату (разом з усіма рядками та статусом) у DTO
     public OrderDto ToDto()
     {
         var firstLine = _lines.FirstOrDefault();
@@ -66,7 +65,6 @@ public sealed class Order
         );
     }
 
-    // Відновлення агрегату з DTO (підтримує і новий формат з Lines, і старий плоский з Лаб 3)
     public static Order FromDto(OrderDto dto)
     {
         var order = Create(dto.Id, dto.Note);
@@ -83,7 +81,6 @@ public sealed class Order
             order.AddLine(dto.Name, dto.Price, 1);
         }
 
-        // Встановлюємо збережений статус після наповнення рядками
         order.Status = dto.Status;
         return order;
     }

@@ -9,10 +9,8 @@ public sealed class OrderService(IOrderStore store, IEnumerable<INotificationSin
     private readonly IOrderStore _store = store ?? throw new ArgumentNullException(nameof(store));
     private readonly IEnumerable<INotificationSink> _sinks = sinks ?? [];
 
-    // Оголошення події
     public event EventHandler<OrderChangedEventArgs>? Changed;
 
-    // Метод підняття події та розсилки через Sinks (Додаткове завдання №1)
     private void OnChanged(Order order, OrderChangeKind kind)
     {
         Changed?.Invoke(this, new OrderChangedEventArgs(order.Id, kind, order.Lines.Count, order.Total));
@@ -28,30 +26,30 @@ public sealed class OrderService(IOrderStore store, IEnumerable<INotificationSin
         string id = customId ?? Guid.NewGuid().ToString("N")[..8];
         var order = Order.Create(id, note);
         _store.Add(order);
-        
-        OnChanged(order, OrderChangeKind.OrderCreated); // Тільки після успішної зміни
+
+        OnChanged(order, OrderChangeKind.OrderCreated);
         return order;
     }
 
     public void AddLine(string orderId, string name, decimal price, int quantity)
     {
         var order = _store.GetById(orderId)
-            ?? throw new InvalidOperationException($"Немає запису з id={orderId}.");
+            ?? throw new DomainException($"Немає запису з id={orderId}.");
 
         order.AddLine(name, price, quantity);
         _store.Update(order);
-        
+
         OnChanged(order, OrderChangeKind.LineAdded);
     }
 
     public void Confirm(string orderId)
     {
         var order = _store.GetById(orderId)
-            ?? throw new InvalidOperationException($"Немає запису з id={orderId}.");
+            ?? throw new DomainException($"Немає запису з id={orderId}.");
 
         order.Confirm();
         _store.Update(order);
-        
+
         OnChanged(order, OrderChangeKind.OrderConfirmed);
     }
 
@@ -70,10 +68,71 @@ public sealed class OrderService(IOrderStore store, IEnumerable<INotificationSin
 
     public Order? Find(string id) => _store.GetById(id);
 
-    // Додаткове завдання 2: Пошук з параметром Func<Order, bool> (Вже реалізовано коректно)
     public IReadOnlyList<Order> Search(Func<Order, bool> predicate)
     {
         ArgumentNullException.ThrowIfNull(predicate);
-        return _store.List().Where(predicate).ToList(); // Where будує підмножину[cite: 7]
+        return _store.List().Where(predicate).ToList();
+    }
+
+    // Крок 4 + Додаткове 3 (IProgress<int>)
+    public async Task<int> ImportAsync(
+        IOrderImporter importer,
+        string path,
+        CancellationToken ct = default,
+        IProgress<int>? progress = null)
+    {
+        ArgumentNullException.ThrowIfNull(importer);
+        var items = await importer.LoadAsync(path, ct);
+        var added = 0;
+
+        for (var i = 0; i < items.Count; i++)
+        {
+            ct.ThrowIfCancellationRequested();
+            var item = items[i];
+
+            if (_store.GetById(item.Id) is null)
+            {
+                _store.Add(item);
+                OnChanged(item, OrderChangeKind.OrderCreated);
+                added++;
+            }
+
+            if (items.Count > 0)
+            {
+                var percent = (int)((i + 1) * 100.0 / items.Count);
+                progress?.Report(percent);
+            }
+        }
+
+        return added;
+    }
+
+    // Додаткове завдання 1: потоковий імпорт через await foreach
+    public async Task<int> ImportStreamAsync(
+        IOrderImporter importer,
+        string path,
+        CancellationToken ct = default,
+        IProgress<int>? progress = null)
+    {
+        ArgumentNullException.ThrowIfNull(importer);
+        var added = 0;
+        var processed = 0;
+
+        await foreach (var item in importer.StreamAsync(path, ct))
+        {
+            ct.ThrowIfCancellationRequested();
+            processed++;
+
+            if (_store.GetById(item.Id) is null)
+            {
+                _store.Add(item);
+                OnChanged(item, OrderChangeKind.OrderCreated);
+                added++;
+            }
+
+            progress?.Report(processed);
+        }
+
+        return added;
     }
 }
