@@ -1,71 +1,43 @@
-## Лабораторна робота 9: Шляхи, JSON, конфігурація, Secrets
+## Лабораторна робота 10: Minimal API, валідація, OpenAPI (Scalar)
 
-* **Кросплатформні шляхи:** усі шляхи будуються через `Path.Combine` та `Path.GetFullPath` відносно `AppContext.BaseDirectory`, без жорстких літералів (`C:\`, `/home/`).
-* **Конфігурація:** послідовність джерел `appsettings.json` → `appsettings.{Environment}.json` → `user-secrets` → змінні середовища (`CROSSAPP_`) → аргументи CLI.
-* **Атомарний JSON (`FileOrderStore`):** серіалізація в `camelCase`, масив `lines` (`productName`, `quantity`, `price`), читабельна кирилиця (`UnsafeRelaxedJsonEscaping`), запис через `.tmp` + `File.Move(..., overwrite: true)`.
-* **Секрети:** ключ `Integration:ApiKey` зберігається в `user-secrets` (локально) або передається через змінну середовища; у консоль друкується лише факт наявності та довжина.
+* **Порт API:** `http://localhost:5080` (зафіксовано в `src/Api/Properties/launchSettings.json`).
+* **OpenAPI / Scalar UI (лише Development):** `/openapi/v1.json` та `http://localhost:5080/scalar/v1`.
+* **Валідація та помилки:** `FluentValidation` через `AddEndpointFilter` (`400 ValidationProblemDetails`), мапінг `DomainException` у `409 Conflict`, глобальна обробка через `AddProblemDetails` + `UseExceptionHandler` (RFC 9457).
 
-### Профілі запуску
-
-| Профіль | `Logging:MinimumLevel` | `Storage:DataPath` | `Storage:FileName` |
-| :--- | :--- | :--- | :--- |
-| `Development` (за замовчуванням) | `Debug` | `data` | `orders.json` |
-| `Production` | `Warning` | `data-prod` | `orders.json` |
-
-### Таблиця ключів конфігурації
-
-| Ключ у `appsettings.json` | Змінна середовища | Опис | Значення за замовчуванням |
-| :--- | :--- | :--- | :--- |
-| `EnvironmentName` | `CROSSAPP_ENVIRONMENT` | Активний профіль (`Development` / `Production`) | `Development` |
-| `Logging:MinimumLevel` | `CROSSAPP_Logging__MinimumLevel` | Мінімальний рівень логування | `Information` (`Debug` у Dev) |
-| `Storage:DataPath` | `CROSSAPP_Storage__DataPath` або `CROSSAPP_DATA_PATH` | Каталог збереження даних | `data` |
-| `Storage:FileName` | `CROSSAPP_Storage__FileName` | Ім'я JSON-файлу сховища | `orders.json` |
-| `Orders:Currency` | `CROSSAPP_Orders__Currency` | Валюта для звітів домену замовлень | `UAH` |
-| `Integration:ApiKey` | `CROSSAPP_Integration__ApiKey` (або `user-secrets`) | Навчальний секрет (не зберігати в Git!) | *(не заданий)* |
-
-### Приклади запуску та змінних середовища
-
-#### bash / zsh (macOS, Linux)
-
-# Налаштування user-secrets (один раз)
+### Запуск API та тестів
 ```
-dotnet user-secrets init --project src/Cli
-dotnet user-secrets set "Integration:ApiKey" "<your-api-key>" --project src/Cli
+dotnet run --project src/Api --urls http://localhost:5080
+dotnet test
+```
+### Приклади curl
+
+# Створення замовлення (201 Created + Location)
+```
+curl -i -G "http://localhost:5080/api/orders" \
+  --data-urlencode "page=1" \
+  --data-urlencode "pageSize=10" \
+  --data-urlencode "search=Іван"
+  ```
+
+# Список замовлень із пагінацією та пошуком (200 OK)
+```
+curl -i "http://localhost:5080/api/orders?page=1&pageSize=10&search=Іван"
 ```
 
-# Експорт та імпорт (запуск із кореня solution або з src/Cli дає той самий файл)
+# Сума конкретного замовлення (200 OK)
 ```
-dotnet run --project src/Cli -f net10.0 -- export
-dotnet run --project src/Cli -f net10.0 -- import
-```
-
-# Перевизначення каталогу через просту змінну CROSSAPP_DATA_PATH
-```
-CROSSAPP_DATA_PATH=/tmp/crossapp-data dotnet run --project src/Cli -f net10.0 -- export
+curl -i http://localhost:5080/api/orders/<id>/total
 ```
 
-# Перевизначення профілю, валюти та секрету через префікс CROSSAPP_
+# Помилка валідації (400 Bad Request, ValidationProblemDetails)
 ```
-CROSSAPP_ENVIRONMENT=Production \
-CROSSAPP_Orders__Currency=USD \
-CROSSAPP_Integration__ApiKey=env-secret-key \
-dotnet run --project src/Cli -f net10.0 -- export
-```
+curl -i -X POST http://localhost:5080/api/orders \
+  -H "Content-Type: application/json" \
+  -d '{"customer":"","lines":[]}'
+  ```
 
-#### PowerShell (Windows)
-
-# Перевизначення каталогу через CROSSAPP_DATA_PATH
+# Видалення замовлення (204 No Content) та перевірка (404 Not Found)
 ```
-$env:CROSSAPP_DATA_PATH = "C:\Temp\crossapp-data"
-dotnet run --project src/Cli -f net10.0 -- export
-```
-# Перевизначення профілю та секрету
-```
-$env:CROSSAPP_ENVIRONMENT = "Production"
-$env:CROSSAPP_Integration__ApiKey = "from-env"
-dotnet run --project src/Cli -f net10.0 -- export
-```
-# Очищення змінних після перевірки
-```
-Remove-Item Env:CROSSAPP_DATA_PATH, Env:CROSSAPP_ENVIRONMENT, Env:CROSSAPP_Integration__ApiKey -ErrorAction SilentlyContinue
+curl -i -X DELETE http://localhost:5080/api/orders/<id>
+curl -i http://localhost:5080/api/orders/<id>
 ```

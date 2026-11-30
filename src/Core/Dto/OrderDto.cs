@@ -46,11 +46,15 @@ public sealed record OrderLineDto
     }
 }
 
+
 public record OrderDto(
     string Id,
     string Name,
     decimal Price,
     string? Note = null,
     OrderStatus Status = OrderStatus.Draft,
-    IReadOnlyList<OrderLineDto>? Lines = null
+    IReadOnlyList<OrderLineDto>? Lines = null,
+    string? Customer = null,
+    DateTimeOffset? CreatedAt = null
 );
+

@@ -5,6 +5,8 @@ namespace Core.Domain;
 public sealed class Order
 {
     public string Id { get; }
+    public string Customer { get; }
+    public DateTimeOffset CreatedAt { get; }
     public string? Note { get; }
     public OrderStatus Status { get; private set; }
 
@@ -13,19 +15,40 @@ public sealed class Order
 
     public decimal Total => _lines.Sum(l => l.Price * l.Quantity);
 
-    private Order(string id, string? note, OrderStatus status)
+    private Order(string id, string customer, DateTimeOffset createdAt, string? note, OrderStatus status)
     {
         Id = id;
+        Customer = customer;
+        CreatedAt = createdAt;
         Note = note;
         Status = status;
     }
 
-    public static Order Create(string id, string? note = null)
+    public static Order Create(
+        string id,
+        string? note = null,
+        string? customer = null,
+        DateTimeOffset? createdAt = null)
     {
         if (string.IsNullOrWhiteSpace(id))
             throw new ArgumentException("Ідентифікатор замовлення обов'язковий", nameof(id));
 
-        return new Order(id.Trim(), note?.Trim(), OrderStatus.Draft);
+        var normalizedCustomer = string.IsNullOrWhiteSpace(customer)
+            ? "Не вказано"
+            : customer.Trim();
+
+        return new Order(
+            id.Trim(),
+            normalizedCustomer,
+            createdAt ?? DateTimeOffset.UtcNow,
+            string.IsNullOrWhiteSpace(note) ? null : note.Trim(),
+            OrderStatus.Draft);
+    }
+
+    public void EnsureEditable()
+    {
+        if (Status != OrderStatus.Draft)
+            throw new DomainException($"Замовлення {Id} має статус {Status} і не може бути змінене.");
     }
 
     public void AddLine(string name, decimal price, int quantity)
@@ -61,13 +84,15 @@ public sealed class Order
             Price: firstLine?.Price ?? 0m,
             Note: Note,
             Status: Status,
-            Lines: lineDtos
+            Lines: lineDtos,
+            Customer: Customer,
+            CreatedAt: CreatedAt
         );
     }
 
     public static Order FromDto(OrderDto dto)
     {
-        var order = Create(dto.Id, dto.Note);
+        var order = Create(dto.Id, dto.Note, dto.Customer, dto.CreatedAt);
 
         if (dto.Lines is { Count: > 0 })
         {
@@ -86,5 +111,5 @@ public sealed class Order
     }
 
     public override string ToString() =>
-        $"Замовлення {Id,-8} | Статус: {Status,-9} | Рядків: {_lines.Count,2} | Сума: {Total,9:F2} грн | Примітка: {Note ?? "немає"}";
+        $"Замовлення {Id,-8} | Клієнт: {Customer,-15} | Статус: {Status,-9} | Рядків: {_lines.Count,2} | Сума: {Total,9:F2} грн | Примітка: {Note ?? "немає"}";
 }

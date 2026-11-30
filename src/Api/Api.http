@@ -1,0 +1,79 @@
+@baseUrl = http://localhost:5080
+
+### 1. Health check
+GET {{baseUrl}}/health
+
+### 2. Список замовлень з пагінацією
+GET {{baseUrl}}/api/orders?page=1&pageSize=10
+
+### 3. Пошук замовлень
+GET {{baseUrl}}/api/orders?page=1&pageSize=10&search=ORD
+
+### 4. Створити замовлення (201 Created)
+# @name createOrder
+POST {{baseUrl}}/api/orders
+Content-Type: application/json
+
+{
+  "customer": "Іван Франко",
+  "note": "Доставка до 18:00",
+  "lines": [
+    { "productName": "Ноутбук", "price": 32500.00, "quantity": 1 },
+    { "productName": "Миша", "price": 1200.00, "quantity": 2 }
+  ]
+}
+
+###
+@orderId = {{createOrder.response.body.id}}
+
+### 5. Отримати створене замовлення (200 OK)
+GET {{baseUrl}}/api/orders/{{orderId}}
+
+### 6. Отримати суму замовлення (200 OK)
+GET {{baseUrl}}/api/orders/{{orderId}}/total
+
+### 7. Оновити замовлення (200 OK)
+PUT {{baseUrl}}/api/orders/{{orderId}}
+Content-Type: application/json
+
+{
+  "customer": "Іван Франко",
+  "note": "Оновлена примітка",
+  "lines": [
+    { "productName": "Ноутбук", "price": 31000.00, "quantity": 1 }
+  ]
+}
+
+### 8. Невалідний POST (400 ValidationProblemDetails)
+POST {{baseUrl}}/api/orders
+Content-Type: application/json
+
+{
+  "customer": "",
+  "lines": [
+    { "productName": "", "price": -10, "quantity": 0 }
+  ]
+}
+
+### 9. Невалідний JSON-тип (400 Bad Request, не 500)
+POST {{baseUrl}}/api/orders
+Content-Type: application/json
+
+{
+  "customer": "Тест",
+  "lines": [
+    { "productName": "Товар", "price": 100, "quantity": "abc" }
+  ]
+}
+
+### 10. Підтвердити замовлення (200 OK)
+POST {{baseUrl}}/api/orders/{{orderId}}/confirm
+
+### 11. Повторне підтвердження (409 Conflict — DomainException)
+POST {{baseUrl}}/api/orders/{{orderId}}/confirm
+
+### 12. Видалити замовлення (204 No Content)
+DELETE {{baseUrl}}/api/orders/{{orderId}}
+
+### 13. Перевірка після видалення (404 Not Found)
+GET {{baseUrl}}/api/orders/{{orderId}}
