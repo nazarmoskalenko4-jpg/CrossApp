@@ -6,14 +6,14 @@ namespace Cli;
 
 public static class StoreFactory
 {
-    public static IOrderStore Create(string[] args, string dataPath)
+    public static IOrderStore Create(string[] args, string dataFilePath)
     {
-        bool useFile = args.Contains("--file");
+        bool useMemory = args.Contains("--memory");
         bool useCache = args.Contains("--cache");
 
-        IOrderStore store = useFile
-            ? new FileOrderStore(dataPath)
-            : new InMemoryOrderStore(SampleData.Orders());
+        IOrderStore store = useMemory
+            ? new InMemoryOrderStore(SampleData.Orders())
+            : new FileOrderStore(dataFilePath);
 
         if (useCache)
         {

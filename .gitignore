@@ -482,3 +482,10 @@ $RECYCLE.BIN/
 
 # Vim temporary swap files
 *.swp
+
+# Runtime data та секрети (Лаба 9)
+data/*
+!data/sample.json
+!data/sample.csv
+data-prod/
+secrets.json

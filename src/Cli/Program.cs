@@ -1,19 +1,60 @@
 ﻿using System.Diagnostics;
+using System.Reflection;
 using System.Text.Json;
+using Cli;
 using Core;
+using Core.Configuration;
 using Core.Domain;
 using Core.Reports;
 using Core.Services;
 using Core.Storage;
+using Microsoft.Extensions.Configuration;
 
 Console.OutputEncoding = System.Text.Encoding.UTF8;
 
-var store = new InMemoryOrderStore(SampleData.Orders());
+var envName = Environment.GetEnvironmentVariable("CROSSAPP_ENVIRONMENT") ?? "Development";
+
+// Фільтруємо булеві прапорці CLI, щоб CommandLineConfigurationProvider не трактував їх як пару ключ-значення
+var flagSwitches = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+{
+    "--stream", "--cache", "--memory"
+};
+var configArgs = args.Where(a => !flagSwitches.Contains(a)).ToArray();
+
+var config = new ConfigurationBuilder()
+    .SetBasePath(AppContext.BaseDirectory)
+    .AddJsonFile("appsettings.json", optional: false, reloadOnChange: false)
+    .AddJsonFile($"appsettings.{envName}.json", optional: true, reloadOnChange: false)
+    .AddUserSecrets(Assembly.GetExecutingAssembly(), optional: true)
+    .AddEnvironmentVariables(prefix: "CROSSAPP_")
+    .AddCommandLine(configArgs)
+    .Build();
+
+var options = config.Get<AppOptions>() ?? new AppOptions();
+var legacyDataPath = Environment.GetEnvironmentVariable("CROSSAPP_DATA_PATH");
+
+var storage = new StorageOptions
+{
+    DataPath = string.IsNullOrWhiteSpace(legacyDataPath) ? options.Storage.DataPath : legacyDataPath,
+    FileName = options.Storage.FileName
+};
+
+var dataFilePath = storage.ResolveFullPath(AppContext.BaseDirectory);
+var apiKey = config["Integration:ApiKey"];
+var currency = options.Orders.Currency;
+
+Console.WriteLine($"Профіль: {options.EnvironmentName} | Лог: {options.Logging.MinimumLevel} | Валюта: {currency}");
+Console.WriteLine($"Файл даних: {dataFilePath}");
+Console.WriteLine(string.IsNullOrEmpty(apiKey)
+    ? "ApiKey: не заданий"
+    : $"ApiKey: присутній, довжина {apiKey.Length}");
+
+var store = StoreFactory.Create(args, dataFilePath);
 var service = new OrderService(store);
 
 // Парсинг аргументів
 var fileIndex = Array.IndexOf(args, "--file");
-var dataPath = (fileIndex >= 0 && fileIndex + 1 < args.Length) ? args[fileIndex + 1] : null;
+var importFilePath = (fileIndex >= 0 && fileIndex + 1 < args.Length) ? args[fileIndex + 1] : null;
 
 var timeoutIndex = Array.IndexOf(args, "--timeout");
 int? timeoutSeconds = (timeoutIndex >= 0 && timeoutIndex + 1 < args.Length && int.TryParse(args[timeoutIndex + 1], out var sec))
@@ -21,9 +62,96 @@ int? timeoutSeconds = (timeoutIndex >= 0 && timeoutIndex + 1 < args.Length && in
     : null;
 
 var useStream = args.Contains("--stream");
+var command = args.FirstOrDefault(a => !a.StartsWith("--") && a != importFilePath && a != timeoutSeconds?.ToString());
 
-// Якщо передано --file, виконуємо асинхронний імпорт (Лаба 8)
-if (!string.IsNullOrWhiteSpace(dataPath))
+try
+{
+    // Асинхронний імпорт із зовнішнього файлу (Лаба 8 + збереження у FileOrderStore)
+    if (!string.IsNullOrWhiteSpace(importFilePath))
+    {
+        await RunAsyncImportAsync(service, importFilePath, timeoutSeconds, useStream);
+        return;
+    }
+
+    switch (command ?? "report-top")
+    {
+        case "export":
+        {
+            var current = service.All();
+            if (current.Count == 0)
+            {
+                foreach (var sample in SampleData.Orders())
+                {
+                    if (store.GetById(sample.Id) is null)
+                        store.Add(sample);
+                }
+                current = service.All();
+            }
+            else
+            {
+                // Перезаписуємо файл у поточному форматі (атомарно через FileOrderStore)
+                store.Update(current[0]);
+            }
+
+            Console.WriteLine($"Експортовано {current.Count} записів.");
+            break;
+        }
+
+        case "import":
+        {
+            if (!File.Exists(dataFilePath))
+            {
+                Console.WriteLine($"Файл даних ще не існує: {dataFilePath}. Спочатку виконайте команду 'export'.");
+                return;
+            }
+
+            var loaded = service.All();
+            Console.WriteLine($"Імпортовано з файлу {loaded.Count} записів:");
+            foreach (var o in loaded)
+                Console.WriteLine($" {o}");
+            break;
+        }
+
+        case "report-top":
+        case "report-high":
+        case "report-groups":
+        case "report-sum":
+        case "report-join":
+        case "report-perf":
+        {
+            var items = service.All();
+            if (items.Count == 0)
+            {
+                items = SampleData.Orders().ToList();
+            }
+
+            RunReport(command ?? "report-top", items, currency);
+            break;
+        }
+
+        default:
+            Console.WriteLine("Доступні команди: export | import | --file <шлях> [--timeout <сек>] [--stream] | report-top | report-high | report-groups | report-sum | report-join | report-perf");
+            break;
+    }
+}
+catch (DomainException ex)
+{
+    Console.WriteLine($"Помилка даних: {ex.Message}");
+}
+catch (JsonException ex)
+{
+    Console.WriteLine($"Помилка формату JSON: {ex.Message}");
+}
+catch (FileNotFoundException ex)
+{
+    Console.WriteLine($"Файл не знайдено: {ex.FileName ?? ex.Message}");
+}
+catch (IOException ex)
+{
+    Console.WriteLine($"Помилка вводу-виводу: {ex.Message}");
+}
+
+static async Task RunAsyncImportAsync(OrderService service, string dataPath, int? timeoutSeconds, bool useStream)
 {
     using var userCts = new CancellationTokenSource();
     using var timeoutCts = new CancellationTokenSource();
@@ -31,7 +159,6 @@ if (!string.IsNullOrWhiteSpace(dataPath))
     if (timeoutSeconds is > 0)
         timeoutCts.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds.Value));
 
-    // Додаткове завдання 2: зв'язані токени (Ctrl+C + таймаут)
     using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(userCts.Token, timeoutCts.Token);
 
     Console.CancelKeyPress += (_, e) =>
@@ -53,7 +180,6 @@ if (!string.IsNullOrWhiteSpace(dataPath))
         }
         else
         {
-            // Додаткове завдання 3: IProgress<int> малює відсотки
             var percentProgress = new Progress<int>(p => Console.Write($"\rПрогрес імпорту: {p}%"));
             added = await service.ImportAsync(importer, dataPath, linkedCts.Token, percentProgress);
             Console.WriteLine();
@@ -69,63 +195,45 @@ if (!string.IsNullOrWhiteSpace(dataPath))
     {
         Console.WriteLine("\nІмпорт скасовано.");
     }
-    catch (DomainException ex)
-    {
-        Console.WriteLine($"\nДані відхилено: {ex.Message}");
-    }
-    catch (FileNotFoundException)
-    {
-        Console.WriteLine($"\nФайл не знайдено: {dataPath}");
-    }
-    catch (JsonException ex)
-    {
-        Console.WriteLine($"\nПомилка формату JSON: {ex.Message}");
-    }
-
-    return;
 }
 
-// Збережена логіка звітів із Лаби 7
-var items = service.All();
-var command = args.FirstOrDefault(a => !a.StartsWith("--")) ?? "report-top";
-
-switch (command)
+static void RunReport(string command, IReadOnlyList<Order> items, string currency)
 {
-    case "report-top":
-        Console.WriteLine("--- ТОП-5 ЗАМОВЛЕНЬ ЗА СУМОЮ ---");
-        Print(ReportService.TopByTotal(items, 5));
-        break;
-    case "report-high":
-        Console.WriteLine("--- ЗАМОВЛЕННЯ ВІД 15000 ГРН ---");
-        Print(ReportService.ExpensiveOrders(items, 15000));
-        break;
-    case "report-groups":
-        Console.WriteLine("--- ГРУПУВАННЯ ЗА СТАТУСОМ ---");
-        foreach (var g in ReportService.ByStatus(items))
-            Console.WriteLine($" {g.Key,-10} позицій: {g.Count,3}    сумарно: {g.TotalAmount,9:F2} грн");
-        break;
-    case "report-sum":
-        Console.WriteLine("--- ПІДСУМКИ ---");
-        var t = ReportService.Totals(items);
-        Console.WriteLine($" позицій {t.Items}, всього {t.Total:F2} грн, середнє {t.Average:F2} грн, макс {t.Max:F2} грн");
-        break;
-    case "report-join":
-        Console.WriteLine("--- ЗВЕДЕНИЙ ЗВІТ (JOIN) ---");
-        foreach (var j in ReportService.JoinedOrderLines(items).Take(15))
-            Console.WriteLine($" {j.OrderId,-10} {j.ProductName,-25} {j.Price,8:F2} грн x {j.Quantity}");
-        break;
-    case "report-perf":
-        RunPerformanceTest();
-        break;
-    default:
-        Console.WriteLine("Доступні команди: --file <шлях> [--timeout <сек>] [--stream] | report-top | report-high | report-groups | report-sum | report-join | report-perf");
-        break;
+    switch (command)
+    {
+        case "report-top":
+            Console.WriteLine("--- ТОП-5 ЗАМОВЛЕНЬ ЗА СУМОЮ ---");
+            Print(ReportService.TopByTotal(items, 5), currency);
+            break;
+        case "report-high":
+            Console.WriteLine($"--- ЗАМОВЛЕННЯ ВІД 15000 {currency} ---");
+            Print(ReportService.ExpensiveOrders(items, 15000), currency);
+            break;
+        case "report-groups":
+            Console.WriteLine("--- ГРУПУВАННЯ ЗА СТАТУСОМ ---");
+            foreach (var g in ReportService.ByStatus(items))
+                Console.WriteLine($" {g.Key,-10} позицій: {g.Count,3}    сумарно: {g.TotalAmount,9:F2} {currency}");
+            break;
+        case "report-sum":
+            Console.WriteLine("--- ПІДСУМКИ ---");
+            var t = ReportService.Totals(items);
+            Console.WriteLine($" позицій {t.Items}, всього {t.Total:F2} {currency}, середнє {t.Average:F2} {currency}, макс {t.Max:F2} {currency}");
+            break;
+        case "report-join":
+            Console.WriteLine("--- ЗВЕДЕНИЙ ЗВІТ (JOIN) ---");
+            foreach (var j in ReportService.JoinedOrderLines(items).Take(15))
+                Console.WriteLine($" {j.OrderId,-10} {j.ProductName,-25} {j.Price,8:F2} {currency} x {j.Quantity}");
+            break;
+        case "report-perf":
+            RunPerformanceTest();
+            break;
+    }
 }
 
-static void Print(IReadOnlyList<OrderReportLine> lines)
+static void Print(IReadOnlyList<OrderReportLine> lines, string currency)
 {
     foreach (var l in lines)
-        Console.WriteLine($" {l.Id,-10} {l.Status,-10} {l.Total,9:F2} грн  | {l.Note}");
+        Console.WriteLine($" {l.Id,-10} {l.Status,-10} {l.Total,9:F2} {currency}  | {l.Note}");
 }
 
 static void RunPerformanceTest()

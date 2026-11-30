@@ -1,54 +1,71 @@
-## Лабораторна робота 8: async/await, скасування, доменні винятки, unit-тести Core
+## Лабораторна робота 9: Шляхи, JSON, конфігурація, Secrets
 
-* **Домен:** Замовлення (`Order`, `OrderLine`, `OrderStatus`).
-* **Асинхронний ввід-вивід:** реалізовано контракт `IOrderImporter` та клас `JsonOrderImporter` із використанням `FileStream(..., useAsync: true)` і `JsonSerializer.DeserializeAsync` без обгорток `Task.Run`.
-* **Кооперативне скасування:** `CancellationToken` передається по всьому ланцюжку (`Cli` → `OrderService.ImportAsync` / `ImportStreamAsync` → `JsonOrderImporter.LoadAsync` / `StreamAsync`) та перевіряється в циклах через `ThrowIfCancellationRequested()`.
-* **Доменні винятки:** додано `DomainException` для порушень бізнес-правил (наприклад, повторне підтвердження замовлення, додавання рядків у не-чернетку, невалідні дані при імпорті). Перевірки вхідних аргументів залишаються на `ArgumentException` / `ArgumentOutOfRangeException`.
-* **Unit-тести (`tests/Core.Tests`):** xUnit-проєкт із посиланням лише на `Core` (13 тестів: інваріанти, розрахунок суми, доменні винятки, подія `Changed`, звіти з `[Theory]`/`[InlineData]` та детермінований топ-N, скасування, битий тимчасовий файл із видаленням у `finally`).
+* **Кросплатформні шляхи:** усі шляхи будуються через `Path.Combine` та `Path.GetFullPath` відносно `AppContext.BaseDirectory`, без жорстких літералів (`C:\`, `/home/`).
+* **Конфігурація:** послідовність джерел `appsettings.json` → `appsettings.{Environment}.json` → `user-secrets` → змінні середовища (`CROSSAPP_`) → аргументи CLI.
+* **Атомарний JSON (`FileOrderStore`):** серіалізація в `camelCase`, масив `lines` (`productName`, `quantity`, `price`), читабельна кирилиця (`UnsafeRelaxedJsonEscaping`), запис через `.tmp` + `File.Move(..., overwrite: true)`.
+* **Секрети:** ключ `Integration:ApiKey` зберігається в `user-secrets` (локально) або передається через змінну середовища; у консоль друкується лише факт наявності та довжина.
 
-### Додаткові завдання
-1. **Потоковий імпорт:** метод `StreamAsync` у `JsonOrderImporter` повертає `IAsyncEnumerable<Order>` з атрибутом `[EnumeratorCancellation]`, а `OrderService.ImportStreamAsync` обробляє записи через `await foreach`.
-2. **Зв'язані токени:** у `Cli` використано `CancellationTokenSource.CreateLinkedTokenSource(userCts.Token, timeoutCts.Token)` для одночасної підтримки `Ctrl+C` та таймауту (`--timeout`), що також підтверджено окремим тестом `ImportAsync_LinkedTokens_TimeoutTriggersCancellation`.
-3. **Прогрес імпорту:** підтримка `IProgress<int>` у `OrderService` із відображенням відсотків (або кількості оброблених записів у потоковому режимі) в консолі `Cli`.
-4. **Покриття коду:** налаштовано збір звіту через `XPlat Code Coverage` (`coverlet.collector`).
+### Профілі запуску
 
----
+| Профіль | `Logging:MinimumLevel` | `Storage:DataPath` | `Storage:FileName` |
+| :--- | :--- | :--- | :--- |
+| `Development` (за замовчуванням) | `Debug` | `data` | `orders.json` |
+| `Production` | `Warning` | `data-prod` | `orders.json` |
 
-### Запуск тестів та покриття
+### Таблиця ключів конфігурації
 
-# 1. Запуск усіх unit-тестів (двічі поспіль дають однаковий результат без спільного стану)
+| Ключ у `appsettings.json` | Змінна середовища | Опис | Значення за замовчуванням |
+| :--- | :--- | :--- | :--- |
+| `EnvironmentName` | `CROSSAPP_ENVIRONMENT` | Активний профіль (`Development` / `Production`) | `Development` |
+| `Logging:MinimumLevel` | `CROSSAPP_Logging__MinimumLevel` | Мінімальний рівень логування | `Information` (`Debug` у Dev) |
+| `Storage:DataPath` | `CROSSAPP_Storage__DataPath` або `CROSSAPP_DATA_PATH` | Каталог збереження даних | `data` |
+| `Storage:FileName` | `CROSSAPP_Storage__FileName` | Ім'я JSON-файлу сховища | `orders.json` |
+| `Orders:Currency` | `CROSSAPP_Orders__Currency` | Валюта для звітів домену замовлень | `UAH` |
+| `Integration:ApiKey` | `CROSSAPP_Integration__ApiKey` (або `user-secrets`) | Навчальний секрет (не зберігати в Git!) | *(не заданий)* |
+
+### Приклади запуску та змінних середовища
+
+#### bash / zsh (macOS, Linux)
+
+# Налаштування user-secrets (один раз)
 ```
-dotnet test
-```
-# 2. Запуск тестів зі збором покриття коду (формує coverage.cobertura.xml)
-```
-dotnet test --collect:"XPlat Code Coverage"
+dotnet user-secrets init --project src/Cli
+dotnet user-secrets set "Integration:ApiKey" "<your-api-key>" --project src/Cli
 ```
 
----
+# Експорт та імпорт (запуск із кореня solution або з src/Cli дає той самий файл)
+```
+dotnet run --project src/Cli -f net10.0 -- export
+dotnet run --project src/Cli -f net10.0 -- import
+```
 
-### Запуск CLI (імпорт, скасування, обробка помилок)
+# Перевизначення каталогу через просту змінну CROSSAPP_DATA_PATH
+```
+CROSSAPP_DATA_PATH=/tmp/crossapp-data dotnet run --project src/Cli -f net10.0 -- export
+```
 
-# 1. Асинхронний імпорт JSON-файлу (з відображенням прогресу у %)
+# Перевизначення профілю, валюти та секрету через префікс CROSSAPP_
 ```
-dotnet run --project src/Cli -- --file data/sample.json
+CROSSAPP_ENVIRONMENT=Production \
+CROSSAPP_Orders__Currency=USD \
+CROSSAPP_Integration__ApiKey=env-secret-key \
+dotnet run --project src/Cli -f net10.0 -- export
 ```
-# 2. Потоковий імпорт через IAsyncEnumerable / await foreach
-```
-dotnet run --project src/Cli -- --file data/sample.json --stream
-```
-# 3. Перевірка скасування через таймаут (зв'язані токени, у секундах)
-```
-dotnet run --project src/Cli -- --file data/sample.json --timeout 1
-```
-# 4. Перевірка скасування вручну
-Запустіть імпорт великого файлу та натисніть Ctrl+C під час виконання — застосунок коректно обробить OperationCanceledException і виведе:
 
-Plaintext
-Імпорт скасовано.
-# 5. Перевірка обробки помилок
-Зіпсований запис у файлі (наприклад, від'ємна ціна в data/sample.json): виводить Дані відхилено: Запис 4: ... без стектрейсу.
-Відсутній файл:
+#### PowerShell (Windows)
+
+# Перевизначення каталогу через CROSSAPP_DATA_PATH
 ```
-dotnet run --project src/Cli -- --file data/not_found.json
+$env:CROSSAPP_DATA_PATH = "C:\Temp\crossapp-data"
+dotnet run --project src/Cli -f net10.0 -- export
+```
+# Перевизначення профілю та секрету
+```
+$env:CROSSAPP_ENVIRONMENT = "Production"
+$env:CROSSAPP_Integration__ApiKey = "from-env"
+dotnet run --project src/Cli -f net10.0 -- export
+```
+# Очищення змінних після перевірки
+```
+Remove-Item Env:CROSSAPP_DATA_PATH, Env:CROSSAPP_ENVIRONMENT, Env:CROSSAPP_Integration__ApiKey -ErrorAction SilentlyContinue
 ```

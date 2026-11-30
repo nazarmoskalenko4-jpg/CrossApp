@@ -3,15 +3,18 @@ using System.Text.Json;
 using Core.Abstractions;
 using Core.Domain;
 using Core.Dto;
+using System.Text.Json.Serialization;
 
 namespace Core.Storage;
 
 public sealed class JsonOrderImporter : IOrderImporter
 {
     private static readonly JsonSerializerOptions Options = new()
-    {
-        PropertyNameCaseInsensitive = true
-    };
+{
+    PropertyNameCaseInsensitive = true,
+    Converters = { new JsonStringEnumConverter() }
+};
+    
 
     public async Task<IReadOnlyList<Order>> LoadAsync(string path, CancellationToken ct = default)
     {
