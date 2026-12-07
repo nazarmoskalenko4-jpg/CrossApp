@@ -1,7 +1,7 @@
-using Api.Contracts;
 using Api.Endpoints;
 using Api.Middleware;
 using Api.Validators;
+using Contracts;
 using Core.Abstractions;
 using FluentValidation;
 using Infrastructure;
@@ -18,6 +18,13 @@ builder.Services.AddExceptionHandler<DomainExceptionHandler>();
 
 // Гарантує 400 (а не 500) при порожньому тілі або невалідному JSON навіть у Development
 builder.Services.Configure<RouteHandlerOptions>(o => o.ThrowOnBadRequest = false);
+
+var webOrigin = builder.Configuration["Cors:WebOrigin"] ?? "http://localhost:5090";
+builder.Services.AddCors(options =>
+    options.AddPolicy("web", policy =>
+        policy.WithOrigins(webOrigin)
+              .AllowAnyHeader()
+              .AllowAnyMethod()));
 
 builder.Services.AddScoped<IValidator<SaveOrderRequest>, SaveOrderRequestValidator>();
 
@@ -51,6 +58,8 @@ if (app.Environment.IsDevelopment())
     app.MapOpenApi();
     app.MapScalarApiReference();
 }
+
+app.UseCors("web");
 
 app.MapGet("/health", () => TypedResults.Ok(new { status = "ok" }))
     .WithTags("System")

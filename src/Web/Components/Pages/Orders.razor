@@ -1,0 +1,376 @@
+@page "/orders"
+@rendermode InteractiveServer
+@implements IDisposable
+@using global::Contracts
+@using Web.Services
+@inject OrdersApiClient Api
+
+<PageTitle>Замовлення</PageTitle>
+
+<div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+    <div>
+        <h1 class="mb-0">Замовлення</h1>
+        <small class="text-muted">Усього знайдено: @totalCount</small>
+    </div>
+    <a class="btn btn-primary" href="/orders/new">+ Нове замовлення</a>
+</div>
+
+<div class="card mb-3">
+    <div class="card-body">
+        <div class="row g-2 align-items-end">
+            <div class="col-md-5">
+                <label class="form-label" for="searchInput">Пошук (API)</label>
+                <input id="searchInput"
+                       class="form-control"
+                       placeholder="ID, клієнт, примітка або назва товару..."
+                       @bind="search"
+                       @bind:event="oninput"
+                       @onkeydown="OnSearchKeyDown" />
+            </div>
+
+            <div class="col-md-3">
+                <label class="form-label" for="sortBySelect">Сортувати за</label>
+                <select id="sortBySelect" class="form-select" @bind="sortBy" @bind:after="ApplyFiltersAsync">
+                    <option value="createdAt">Датою створення</option>
+                    <option value="customer">Клієнтом</option>
+                    <option value="total">Сумою</option>
+                    <option value="status">Статусом</option>
+                    <option value="id">ID</option>
+                </select>
+            </div>
+
+            <div class="col-md-2">
+                <label class="form-label" for="sortDirSelect">Напрямок</label>
+                <select id="sortDirSelect" class="form-select" @bind="sortDir" @bind:after="ApplyFiltersAsync">
+                    <option value="desc">За спаданням</option>
+                    <option value="asc">За зростанням</option>
+                </select>
+            </div>
+
+            <div class="col-md-2 d-flex gap-2">
+                <button class="btn btn-outline-primary w-100" @onclick="ApplyFiltersAsync" disabled="@isLoading">
+                    Знайти
+                </button>
+                @if (!string.IsNullOrWhiteSpace(search))
+                {
+                    <button class="btn btn-outline-secondary" @onclick="ClearSearchAsync" disabled="@isLoading" title="Скинути">
+                        ×
+                    </button>
+                }
+            </div>
+        </div>
+    </div>
+</div>
+
+@if (error is not null)
+{
+    <div class="alert alert-danger d-flex justify-content-between align-items-center">
+        <span>@error</span>
+        <button class="btn btn-sm btn-outline-danger" @onclick="ReloadAsync">Повторити</button>
+    </div>
+}
+
+@if (conflictMessage is not null)
+{
+    <div class="alert alert-warning alert-dismissible fade show">
+        <strong>Конфлікт:</strong> @conflictMessage
+        <button type="button" class="btn-close" @onclick="() => conflictMessage = null"></button>
+    </div>
+}
+
+@if (statusMessage is not null)
+{
+    <div class="alert alert-success alert-dismissible fade show">
+        @statusMessage
+        <button type="button" class="btn-close" @onclick="() => statusMessage = null"></button>
+    </div>
+}
+
+@if (isLoading && items is null)
+{
+    <p><em>Завантаження...</em></p>
+}
+else if (items is not null && items.Count == 0)
+{
+    <div class="alert alert-light border">
+        @(string.IsNullOrWhiteSpace(search)
+            ? "Замовлень ще немає. Натисніть «+ Нове замовлення», щоб створити перше."
+            : "За вашим пошуковим запитом замовлень не знайдено.")
+    </div>
+}
+else if (items is not null)
+{
+    <div class="table-responsive">
+        <table class="table table-hover align-middle">
+            <thead>
+                <tr>
+                    <th>ID</th>
+                    <th>Клієнт</th>
+                    <th>Дата</th>
+                    <th>Позиції</th>
+                    <th class="text-end">Сума (UAH)</th>
+                    <th>Статус</th>
+                    <th class="text-end">Дії</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var order in items)
+                {
+                    <tr>
+                        <td><code>@order.Id</code></td>
+                        <td>
+                            <div class="fw-semibold">@order.Customer</div>
+                            @if (!string.IsNullOrWhiteSpace(order.Note))
+                            {
+                                <small class="text-muted">@order.Note</small>
+                            }
+                        </td>
+                        <td>@order.CreatedAt.ToLocalTime().ToString("dd.MM.yyyy HH:mm")</td>
+                        <td>
+                            @order.Lines.Count шт.
+                            <div class="small text-muted">
+                                @string.Join(", ", order.Lines.Select(l => $"{l.ProductName} ×{l.Quantity}"))
+                            </div>
+                        </td>
+                        <td class="text-end fw-semibold">@order.Total.ToString("N2")</td>
+                        <td>
+                            <span class="badge @GetStatusBadgeClass(order.Status)">@order.Status</span>
+                        </td>
+                        <td class="text-end text-nowrap">
+                            @if (confirmDeleteId == order.Id)
+                            {
+                                <span class="me-2 small text-danger fw-semibold">Видалити?</span>
+                                <button class="btn btn-sm btn-danger me-1"
+                                        disabled="@(busyOrderId == order.Id)"
+                                        @onclick="() => DeleteOrderAsync(order.Id)">
+                                    Так
+                                </button>
+                                <button class="btn btn-sm btn-outline-secondary"
+                                        disabled="@(busyOrderId == order.Id)"
+                                        @onclick="() => confirmDeleteId = null">
+                                    Ні
+                                </button>
+                            }
+                            else
+                            {
+                                <a class="btn btn-sm btn-outline-primary me-1" href="@($"/orders/{order.Id}")">
+                                    Редагувати
+                                </a>
+
+                                @if (order.Status == "Draft")
+                                {
+                                    <button class="btn btn-sm btn-outline-success me-1"
+                                            disabled="@(busyOrderId == order.Id)"
+                                            @onclick="() => ConfirmOrderAsync(order.Id)">
+                                        Підтвердити
+                                    </button>
+                                }
+
+                                <button class="btn btn-sm btn-outline-danger"
+                                        disabled="@(busyOrderId == order.Id)"
+                                        @onclick="() => confirmDeleteId = order.Id">
+                                    Видалити
+                                </button>
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+
+    @if (TotalPages > 1)
+    {
+        <div class="d-flex justify-content-between align-items-center mt-3">
+            <span class="text-muted small">Сторінка @pageNumber з @TotalPages</span>
+            <div class="btn-group">
+                <button class="btn btn-sm btn-outline-secondary"
+                        disabled="@(pageNumber <= 1 || isLoading)"
+                        @onclick="PrevPageAsync">
+                    Назад
+                </button>
+                <button class="btn btn-sm btn-outline-secondary"
+                        disabled="@(pageNumber >= TotalPages || isLoading)"
+                        @onclick="NextPageAsync">
+                    Далі
+                </button>
+            </div>
+        </div>
+    }
+}
+
+@code {
+    private const int PageSize = 10;
+
+    private List<OrderResponseDto>? items;
+    private int totalCount;
+    private int pageNumber = 1;
+    private string search = "";
+    private string sortBy = "createdAt";
+    private string sortDir = "desc";
+
+    private bool isLoading;
+    private string? error;
+    private string? conflictMessage;
+    private string? statusMessage;
+    private string? confirmDeleteId;
+    private string? busyOrderId;
+
+    private CancellationTokenSource? _loadCts;
+
+    private int TotalPages => Math.Max(1, (int)Math.Ceiling(totalCount / (double)PageSize));
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadOrdersAsync();
+    }
+
+    private async Task LoadOrdersAsync()
+    {
+        _loadCts?.Cancel();
+        _loadCts?.Dispose();
+        _loadCts = new CancellationTokenSource();
+        var ct = _loadCts.Token;
+
+        isLoading = true;
+        error = null;
+
+        try
+        {
+            var result = await Api.ListAsync(pageNumber, PageSize, search, sortBy, sortDir, ct);
+
+            if (!result.Ok)
+            {
+                error = result.Message;
+                return;
+            }
+
+            items = result.Data?.Items.ToList() ?? [];
+            totalCount = result.Data?.Total ?? 0;
+
+            if (pageNumber > TotalPages)
+            {
+                pageNumber = TotalPages;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Запит скасовано через новий пошук або швидкий перехід на іншу сторінку
+        }
+        finally
+        {
+            if (!ct.IsCancellationRequested)
+                isLoading = false;
+        }
+    }
+
+    private Task ReloadAsync() => LoadOrdersAsync();
+
+    private async Task ApplyFiltersAsync()
+    {
+        pageNumber = 1;
+        confirmDeleteId = null;
+        await LoadOrdersAsync();
+    }
+
+    private async Task ClearSearchAsync()
+    {
+        search = "";
+        await ApplyFiltersAsync();
+    }
+
+    private async Task OnSearchKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter")
+        {
+            await ApplyFiltersAsync();
+        }
+    }
+
+    private async Task PrevPageAsync()
+    {
+        if (pageNumber > 1)
+        {
+            pageNumber--;
+            await LoadOrdersAsync();
+        }
+    }
+
+    private async Task NextPageAsync()
+    {
+        if (pageNumber < TotalPages)
+        {
+            pageNumber++;
+            await LoadOrdersAsync();
+        }
+    }
+
+    private async Task ConfirmOrderAsync(string id)
+    {
+        busyOrderId = id;
+        error = null;
+        conflictMessage = null;
+        statusMessage = null;
+
+        try
+        {
+            var result = await Api.ConfirmAsync(id);
+            if (!result.Ok)
+            {
+                if (result.IsConflict)
+                    conflictMessage = result.Message;
+                else
+                    error = result.Message;
+
+                return;
+            }
+
+            statusMessage = $"Замовлення {id} підтверджено.";
+            await LoadOrdersAsync();
+        }
+        finally
+        {
+            busyOrderId = null;
+        }
+    }
+
+    private async Task DeleteOrderAsync(string id)
+    {
+        busyOrderId = id;
+        error = null;
+        conflictMessage = null;
+        statusMessage = null;
+
+        try
+        {
+            var result = await Api.DeleteAsync(id);
+            confirmDeleteId = null;
+
+            if (!result.Ok)
+            {
+                error = result.Message;
+                return;
+            }
+
+            statusMessage = $"Замовлення {id} видалено.";
+            await LoadOrdersAsync();
+        }
+        finally
+        {
+            busyOrderId = null;
+        }
+    }
+
+    private static string GetStatusBadgeClass(string status) => status switch
+    {
+        "Confirmed" => "bg-success",
+        "Cancelled" => "bg-secondary",
+        _ => "bg-warning text-dark"
+    };
+
+    public void Dispose()
+    {
+        _loadCts?.Cancel();
+        _loadCts?.Dispose();
+    }
+}

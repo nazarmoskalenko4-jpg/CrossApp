@@ -1,7 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text;
-using Api.Contracts;
+using Contracts;
 using Infrastructure.Persistence;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -116,6 +116,43 @@ public sealed class OrdersApiTests
         Assert.NotNull(page);
         Assert.Equal(2, page.Total);
         Assert.Single(page.Items);
+    }
+
+    [Fact]
+    public async Task GetList_SupportsSortingByTotal()
+    {
+        using var client = CreateClient();
+
+        await client.PostAsJsonAsync("/api/orders", new SaveOrderRequest(
+            "Клієнт 1", [new SaveOrderLineRequest("Товар A", 500m, 1)]));
+        await client.PostAsJsonAsync("/api/orders", new SaveOrderRequest(
+            "Клієнт 2", [new SaveOrderLineRequest("Товар B", 5000m, 1)]));
+        await client.PostAsJsonAsync("/api/orders", new SaveOrderRequest(
+            "Клієнт 3", [new SaveOrderLineRequest("Товар C", 1500m, 1)]));
+
+        var ascResponse = await client.GetAsync("/api/orders?sortBy=total&sortDir=asc");
+        Assert.Equal(HttpStatusCode.OK, ascResponse.StatusCode);
+
+        var page = await ascResponse.Content.ReadFromJsonAsync<PagedResponse<OrderResponseDto>>();
+        Assert.NotNull(page);
+        Assert.Equal(3, page.Items.Count);
+        Assert.Equal(500m, page.Items[0].Total);
+        Assert.Equal(1500m, page.Items[1].Total);
+        Assert.Equal(5000m, page.Items[2].Total);
+    }
+
+    [Fact]
+    public async Task Cors_AllowsConfiguredWebOrigin()
+    {
+        using var client = CreateClient();
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/api/orders");
+        request.Headers.Add("Origin", "http://localhost:5090");
+
+        var response = await client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.True(response.Headers.TryGetValues("Access-Control-Allow-Origin", out var values));
+        Assert.Contains("http://localhost:5090", values);
     }
 
     [Fact]

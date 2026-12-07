@@ -1,60 +1,53 @@
-## Лабораторна робота 11: EF Core + SQLite, міграції та зв'язок 1:N
+## Лабораторна робота 12: Blazor-клієнт до власного API
 
-* **Архітектура та залежності:** шар `src/Infrastructure` реалізує `IOrderStore` з `src/Core` через `EfOrderStore` та `AppDbContext` (`Scoped`), водночас `src/Core` не має жодної залежності від EF Core.
-* **Модель БД (1:N):** таблиця `Orders` (`OrderRow`) пов'язана з `OrderLines` (`OrderLineRow`) зовнішнім ключем `OrderId` із каскадним видаленням (`DeleteBehavior.Cascade`).
-* **Підключення до БД:** ключ `ConnectionStrings:AppDb` у `src/Api/appsettings.json` (за замовчуванням `Data Source=data/app.db`). Відносний шлях перетворюється в абсолютний від `ContentRootPath`, тому файл БД створюється за шляхом `src/Api/data/app.db` (додано в `.gitignore`).
-* **Порт API та документація:** `http://localhost:5080`, OpenAPI/Scalar UI у Development — `http://localhost:5080/scalar/v1`.
+* **Режим Blazor та виконання коду:** обрано `Interactive Server` (`dotnet new blazor --interactivity Server --all-interactive`, на сторінках задано `@rendermode InteractiveServer`). Весь C#-код компонентів і `HttpClient` виконуються на сервері `src/Web`, а браузер отримує оновлення DOM і надсилає події UI через з'єднання SignalR.
+* **Архітектура та межі шарів:** `src/Web` не посилається на `src/Infrastructure` і не містить рядка підключення до SQLite. Клієнт взаємодіє з даними виключно через HTTP-контракт `src/Api` за допомогою типізованого клієнта `OrdersApiClient` (`AddHttpClient<OrdersApiClient>`).
+* **Спільний проєкт `src/Contracts`:** містить спільні DTO (`OrderResponseDto`, `SaveOrderRequest`, `PagedResponse<T>` тощо) без залежностей від `Core` чи `Infrastructure`. Плюси — єдина схема JSON і перевірка типів на етапі компіляції без дублювання DTO; мінуси — сильніше зв'язування, оскільки зміна контракту потребує узгодженої перезбірки обох проєктів.
+* **Конфігурація та CORS:**
+  * у `src/Web/appsettings.json` задано ключ `Api:BaseUrl` (`http://localhost:5080`), у `.cs` та `.razor` файлах `src/Web` немає жодного `localhost`-літерала;
+  * у `src/Api/appsettings.json` задано `Cors:WebOrigin` (`http://localhost:5090`), у `src/Api/Program.cs` підключено політику `"web"` через `app.UseCors("web")` до мапінгу маршрутів;
+  * у режимі `Interactive Server` виклики `HttpClient` є server-to-server, тому браузерний CORS їх не блокує; політика налаштована для підтримки `Blazor WebAssembly` або іншого браузерного клієнта з іншим origin.
+* **Функціональність UI:** список замовлень `/orders` (таблиця із сумою та датою, стан завантаження, порожній стан, пошук і сортування на боці API, пагінація, підтвердження замовлення, видалення з підтвердженням без перезавантаження, скасування запитів через `CancellationTokenSource`) та форма `/orders/new` і `/orders/{id}` (динамічні рядки, `DataAnnotationsValidator`, показ серверних помилок `400` біля полів, обробка `404`, `409 Conflict` і недоступного API).
+* **Порти та маршрути:**
+  * API: `http://localhost:5080` (Scalar UI: `http://localhost:5080/scalar/v1`)
+  * Web: `http://localhost:5090` (список: `http://localhost:5090/orders`, створення: `http://localhost:5090/orders/new`)
 
-### Міграції та робота з БД
+### Запуск двох процесів
 
-
-# Створення міграції
-```
-dotnet ef migrations add InitialCreate --project src/Infrastructure --startup-project src/Api
-```
-
-# Застосування міграцій (створення/оновлення схеми БД)
-```
-dotnet ef database update --project src/Infrastructure --startup-project src/Api
-```
-
-# Перевірка створених таблиць (Orders, OrderLines, __EFMigrationsHistory)
-```
-sqlite3 src/Api/data/app.db ".tables"
-```
-
-# Скидання бази даних
-```
-rm -f src/Api/data/app.db src/Api/data/app.db-shm src/Api/data/app.db-wal
-dotnet ef database update --project src/Infrastructure --startup-project src/Api
-```
-
-# Запуск API та тестів
+**Термінал 1 — запуск API (порт 5080):**
 ```
 dotnet run --project src/Api --urls http://localhost:5080
+```
+**Термінал 2 — запуск Blazor Web (порт 5090):**
+
+```
+dotnet run --project src/Web --urls http://localhost:5090
+```
+### Збірка, тести та самоперевірка
+
+# Збірка рішення та запуск усіх тестів
+```
+dotnet build
 dotnet test
 ```
 
-# Приклади curl
-# Створення замовлення (201 Created + Location)
+# Перевірка, що у .cs та .razor файлах Web немає localhost
 ```
-curl -i -X POST http://localhost:5080/api/orders \
-  -H "Content-Type: application/json" \
-  -d '{"customer":"Назарій","note":"Перевірка SQLite","lines":[{"productName":"Клавіатура","price":2500,"quantity":1}]}'
-  ```
+grep -rn "localhost" src/Web --include="*.cs" --include="*.razor"
+```
+### Приклади curl (перевірка контракту, сортування та CORS)
 
-# Список замовлень (перевірка збереження після перезапуску API, 200 OK)
+# Перевірка списку замовлень із пошуком та сортуванням на боці API (200 OK)
 ```
-curl -i "http://localhost:5080/api/orders?page=1&pageSize=20"
+curl -i "http://localhost:5080/api/orders?page=1&pageSize=20&sortBy=total&sortDir=desc"
 ```
 
-# Сума конкретного замовлення (200 OK)
+# Перевірка заголовка Access-Control-Allow-Origin для Web (200 OK)
 ```
-curl -i http://localhost:5080/api/orders/<id>/total
+curl -i -H "Origin: http://localhost:5090" "http://localhost:5080/api/orders"
 ```
 
-# Видалення замовлення разом із рядками (204 No Content) та перевірка (404 Not Found)
+# Перевірка неіснуючого замовлення (404 Not Found)
 ```
-curl -i -X DELETE http://localhost:5080/api/orders/<id>
-curl -i http://localhost:5080/api/orders/<id>
+curl -i "http://localhost:5080/api/orders/no-such-id"
 ```

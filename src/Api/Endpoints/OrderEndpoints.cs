@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using Api.Contracts;
 using Api.Filters;
+using Contracts;
 using Core.Abstractions;
 using Core.Domain;
 using Microsoft.AspNetCore.Http.HttpResults;
@@ -13,13 +14,15 @@ public static class OrderEndpoints
     {
         var group = app.MapGroup("/api/orders").WithTags("Orders");
 
-        // GET /api/orders?page=1&pageSize=20&search=...
+        // GET /api/orders?page=1&pageSize=20&search=...&sortBy=createdAt&sortDir=desc
         group.MapGet("/", (
             IOrderStore store,
             CancellationToken ct,
             int page = 1,
             int pageSize = 20,
-            string? search = null) =>
+            string? search = null,
+            string? sortBy = "createdAt",
+            string? sortDir = "desc") =>
         {
             ct.ThrowIfCancellationRequested();
 
@@ -38,10 +41,24 @@ public static class OrderEndpoints
                     o.Lines.Any(l => l.Name.Contains(term, StringComparison.OrdinalIgnoreCase)));
             }
 
-            var ordered = query
-                .OrderByDescending(o => o.CreatedAt)
-                .ThenBy(o => o.Id)
-                .ToList();
+            var ascending = string.Equals(sortDir, "asc", StringComparison.OrdinalIgnoreCase);
+            var key = sortBy?.Trim().ToLowerInvariant();
+
+            IOrderedEnumerable<Order> orderedQuery = (key, ascending) switch
+            {
+                ("customer", true) => query.OrderBy(o => o.Customer, StringComparer.OrdinalIgnoreCase),
+                ("customer", false) => query.OrderByDescending(o => o.Customer, StringComparer.OrdinalIgnoreCase),
+                ("total", true) => query.OrderBy(o => o.Total),
+                ("total", false) => query.OrderByDescending(o => o.Total),
+                ("status", true) => query.OrderBy(o => o.Status),
+                ("status", false) => query.OrderByDescending(o => o.Status),
+                ("id", true) => query.OrderBy(o => o.Id, StringComparer.OrdinalIgnoreCase),
+                ("id", false) => query.OrderByDescending(o => o.Id, StringComparer.OrdinalIgnoreCase),
+                (_, true) => query.OrderBy(o => o.CreatedAt),
+                (_, false) => query.OrderByDescending(o => o.CreatedAt)
+            };
+
+            var ordered = orderedQuery.ThenBy(o => o.Id).ToList();
 
             var total = ordered.Count;
             var items = ordered
@@ -52,7 +69,7 @@ public static class OrderEndpoints
 
             return TypedResults.Ok(new PagedResponse<OrderResponseDto>(items, total, page, pageSize));
         })
-        .WithSummary("Отримати список замовлень із пагінацією та пошуком");
+        .WithSummary("Отримати список замовлень із пагінацією, пошуком та сортуванням");
 
         // GET /api/orders/{id}
         group.MapGet("/{id}", Results<Ok<OrderResponseDto>, NotFound> (
