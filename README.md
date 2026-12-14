@@ -1,4 +1,5 @@
-# Лабораторна робота 13
+# Лабораторна робота 14
+
 # CrossApp — Замовлення
 
 ## Архітектура
@@ -18,6 +19,68 @@ Api.Tests       -> Api, Infrastructure, Contracts (інтеграційні те
 
 * **Інверсія залежностей:** `Core` оголошує інтерфейс `IOrderStore`, `Infrastructure` надає реалізацію `EfOrderStore`, а `Api` зв'язує їх у DI-контейнері (`AddScoped<IOrderStore, EfOrderStore>()`).
 * **Бізнес-правила домену:** підрахунок підсумкової суми (`Order.Total`) та захист інваріантів статусу (`Order.EnsureEditable()`, `Order.Confirm()`) живуть у `src/Core/Domain/Order.cs`. `Api` віддає готову суму в DTO, а `Web` не перераховує бізнес-правила самостійно.
+
+## Запуск у Docker
+
+Система (`Api` + Blazor `Web`) упакована у multi-stage контейнерні образи (`sdk:10.0` для збірки -> `aspnet:10.0` для виконання) і запускається однією командою з кореня репозиторію.
+
+### Конфігурація через `.env`
+
+За потреби скопіюйте шаблон `.env.example` у `.env` (`.env` додано до `.gitignore` та `.dockerignore`, справжні секрети до репозиторію не потрапляють):
+
+```
+cp .env.example .env
+```
+
+Змінні за замовчуванням: `API_PORT=8080`, `WEB_PORT=8081`, `DB_FILE=app.db`. Якщо `.env` відсутній, Compose автоматично використовує ці значення.
+
+### Основні команди
+
+# Збірка та запуск усієї системи (з -d — у фоновому режимі)
+```
+docker compose up --build
+docker compose up --build -d
+```
+
+# Стан контейнерів та логи API (запуск Kestrel і міграції)
+```
+docker compose ps
+docker compose logs -f api
+```
+
+# Зупинка контейнерів (дані SQLite у ./data/app.db зберігаються)
+```
+docker compose down
+```
+
+# Зупинка з видаленням named volumes (небезпечно для даних у named volume)
+```
+docker compose down -v
+```
+
+### Адреси на хості та взаємодія `Web` -> `Api`
+
+* **API Healthcheck:** `http://localhost:8080/health` (повертає `200 OK`, `Healthy`)
+* **API CRUD:** `http://localhost:8080/api/v1/orders`
+* **Scalar UI:** `http://localhost:8080/scalar/v1` (вмикається через `OpenApi__Enabled=true`)
+* **Blazor Web UI:** `http://localhost:8081/orders`
+* **Зв'язок `Web` із контейнером `Api`:**
+  * усередині мережі Docker Compose сервіс `web` отримує `Api__BaseUrl=http://api:8080` через `environment` (звернення за іменем сервісу);
+  * якщо запускати `src/Web` локально на хості проти API у контейнері, задайте у `src/Web/appsettings.json` (або змінній `Api__BaseUrl`) адресу `http://localhost:8080`.
+* **Якщо порт на хості зайнятий:** змініть `API_PORT` або `WEB_PORT` у `.env` (або ліву частину `ports` у `docker-compose.yml`, наприклад `"8082:8080"`) без зміни коду й перезбирання образу.
+
+### Міграції БД у контейнері
+
+Обрано автоматичне застосування міграцій під час старту API у `src/Api/Program.cs` (`Database.Migrate()`). На відміну від `EnsureCreated()`, міграції підтримують еволюцію схеми та таблицю `__EFMigrationsHistory`, і водночас не вимагають встановлення `dotnet-ef` та SDK у фінальний runtime-образ. Файл БД зберігається на хості в `./data/app.db` через bind mount `./data:/app/data`.
+
+### Багатоплатформна збірка та GitHub Container Registry (GHCR)
+
+Для кросплатформної сумісності між машинами на Apple Silicon (`linux/arm64`) і Windows/Linux (`linux/amd64`) образи збираються через `docker buildx` та публікуються в GHCR:
+
+```
+docker buildx build --platform linux/amd64,linux/arm64 \
+  -t ghcr.io/nazarmoskalenko4-jpg/crossapp-api:latest --push .
+```
 
 ## Контракти API, помилки та версіонування (`/api/v1`)
 
@@ -42,7 +105,7 @@ dotnet ef migrations add <Name> --project src/Infrastructure --startup-project s
 dotnet ef database update --project src/Infrastructure --startup-project src/Api
 ```
 
-## Запуск двох процесів (Api + Web)
+## Запуск двох процесів локально (Api + Web)
 
 * **API (`http://localhost:5080`, Scalar: `http://localhost:5080/scalar/v1`):**
 
@@ -58,12 +121,11 @@ dotnet run --project src/Web --urls http://localhost:5090
 
 ### Приклади curl (контракт `/api/v1/orders` і `ProblemDetails`)
 
-
 # Створення замовлення (201 Created)
 ```
 curl -i -X POST http://localhost:5080/api/v1/orders \
   -H "Content-Type: application/json" \
-  -d '{"customer":"Назарій","note":"Лаб 13","lines":[{"productName":"Клавіатура","price":2500,"quantity":1}]}'
+  -d '{"customer":"Назарій","note":"Лаб 14","lines":[{"productName":"Клавіатура","price":2500,"quantity":1}]}'
   ```
 
 # Список замовлень (200 OK)
