@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Api.Endpoints;
 using Api.Middleware;
 using Api.Validators;
@@ -11,6 +12,9 @@ using Microsoft.EntityFrameworkCore;
 using Scalar.AspNetCore;
 
 var builder = WebApplication.CreateBuilder(args);
+
+builder.Services.ConfigureHttpJsonOptions(o =>
+    o.SerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.CamelCase);
 
 builder.Services.AddOpenApi();
 builder.Services.AddProblemDetails();
