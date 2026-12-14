@@ -1,53 +1,84 @@
-## Лабораторна робота 12: Blazor-клієнт до власного API
+# Лабораторна робота 13
+# CrossApp — Замовлення
 
-* **Режим Blazor та виконання коду:** обрано `Interactive Server` (`dotnet new blazor --interactivity Server --all-interactive`, на сторінках задано `@rendermode InteractiveServer`). Весь C#-код компонентів і `HttpClient` виконуються на сервері `src/Web`, а браузер отримує оновлення DOM і надсилає події UI через з'єднання SignalR.
-* **Архітектура та межі шарів:** `src/Web` не посилається на `src/Infrastructure` і не містить рядка підключення до SQLite. Клієнт взаємодіє з даними виключно через HTTP-контракт `src/Api` за допомогою типізованого клієнта `OrdersApiClient` (`AddHttpClient<OrdersApiClient>`).
-* **Спільний проєкт `src/Contracts`:** містить спільні DTO (`OrderResponseDto`, `SaveOrderRequest`, `PagedResponse<T>` тощо) без залежностей від `Core` чи `Infrastructure`. Плюси — єдина схема JSON і перевірка типів на етапі компіляції без дублювання DTO; мінуси — сильніше зв'язування, оскільки зміна контракту потребує узгодженої перезбірки обох проєктів.
-* **Конфігурація та CORS:**
-  * у `src/Web/appsettings.json` задано ключ `Api:BaseUrl` (`http://localhost:5080`), у `.cs` та `.razor` файлах `src/Web` немає жодного `localhost`-літерала;
-  * у `src/Api/appsettings.json` задано `Cors:WebOrigin` (`http://localhost:5090`), у `src/Api/Program.cs` підключено політику `"web"` через `app.UseCors("web")` до мапінгу маршрутів;
-  * у режимі `Interactive Server` виклики `HttpClient` є server-to-server, тому браузерний CORS їх не блокує; політика налаштована для підтримки `Blazor WebAssembly` або іншого браузерного клієнта з іншим origin.
-* **Функціональність UI:** список замовлень `/orders` (таблиця із сумою та датою, стан завантаження, порожній стан, пошук і сортування на боці API, пагінація, підтвердження замовлення, видалення з підтвердженням без перезавантаження, скасування запитів через `CancellationTokenSource`) та форма `/orders/new` і `/orders/{id}` (динамічні рядки, `DataAnnotationsValidator`, показ серверних помилок `400` біля полів, обробка `404`, `409 Conflict` і недоступного API).
-* **Порти та маршрути:**
-  * API: `http://localhost:5080` (Scalar UI: `http://localhost:5080/scalar/v1`)
-  * Web: `http://localhost:5090` (список: `http://localhost:5090/orders`, створення: `http://localhost:5090/orders/new`)
+## Архітектура
 
-### Запуск двох процесів
+Залежності спрямовані всередину — до доменного ядра `Core`:
 
-**Термінал 1 — запуск API (порт 5080):**
+```text
+Core            -> (немає залежностей від наших проєктів, EF Core чи ASP.NET)
+Contracts       -> (немає залежностей; спільні HTTP DTO для Api та Web)
+Infrastructure  -> Core (EF Core + SQLite: AppDbContext, міграції, EfOrderStore)
+Api             -> Core, Infrastructure, Contracts (Minimal API /api/v1, ProblemDetails, DI)
+Cli             -> Core (консольний клієнт, FileOrderStore, JSON-імпорт, звіти)
+Web             -> Contracts (Blazor Interactive Server, лише HTTP-контракт Api)
+Core.Tests      -> Core (доменні тести + тест-вартовий архітектури)
+Api.Tests       -> Api, Infrastructure, Contracts (інтеграційні тести API на SQLite in-memory)
+```
+
+* **Інверсія залежностей:** `Core` оголошує інтерфейс `IOrderStore`, `Infrastructure` надає реалізацію `EfOrderStore`, а `Api` зв'язує їх у DI-контейнері (`AddScoped<IOrderStore, EfOrderStore>()`).
+* **Бізнес-правила домену:** підрахунок підсумкової суми (`Order.Total`) та захист інваріантів статусу (`Order.EnsureEditable()`, `Order.Confirm()`) живуть у `src/Core/Domain/Order.cs`. `Api` віддає готову суму в DTO, а `Web` не перераховує бізнес-правила самостійно.
+
+## Контракти API, помилки та версіонування (`/api/v1`)
+
+* **Формат JSON:** явно зафіксовано `camelCase` (`ConfigureHttpJsonOptions`).
+* **Єдиний формат помилок (RFC 9457 `ProblemDetails`):** `400 Bad Request` (валідація з полем `errors` або некоректний JSON), `404 Not Found` (`title` + `detail`), `409 Conflict` (перехоплення `DomainException`). У `Production` stack trace ніколи не віддається клієнту.
+* **Політика версіонування (`/api/v1/...`):** поточні маршрути винесені під префікс `/api/v1/orders`. Несумісні зміни контракту (видалення/перейменування полів, зміна типів або семантики відповідей) вносяться лише в нову версію `/api/v2/...`, тоді як `/api/v1/...` залишається стабільною на перехідний період (deprecated) до міграції всіх клієнтів (`Web` та зовнішніх інтеграцій).
+
+## Стиль коду та аналізатори
+
+* `.editorconfig` у корені задає правила форматування (UTF-8, LF, відступи, file-scoped namespaces, сортування `System` usings, `CA1001`, `IDE0005`).
+* `Directory.Build.props` у корені задає спільні для всього рішення `LangVersion`, `Nullable`, `ImplicitUsings`, `EnableNETAnalyzers`, `AnalysisLevel=latest-recommended` та `TreatWarningsAsErrors`.
+
+```
+dotnet format --verify-no-changes
+dotnet restore && dotnet build -warnaserror && dotnet test
+```
+
+## Міграції EF Core + SQLite
+
+```
+dotnet ef migrations add <Name> --project src/Infrastructure --startup-project src/Api
+dotnet ef database update --project src/Infrastructure --startup-project src/Api
+```
+
+## Запуск двох процесів (Api + Web)
+
+* **API (`http://localhost:5080`, Scalar: `http://localhost:5080/scalar/v1`):**
+
 ```
 dotnet run --project src/Api --urls http://localhost:5080
 ```
-**Термінал 2 — запуск Blazor Web (порт 5090):**
+
+* **Web (`http://localhost:5090`, список: `http://localhost:5090/orders`):**
 
 ```
 dotnet run --project src/Web --urls http://localhost:5090
 ```
-### Збірка, тести та самоперевірка
 
-# Збірка рішення та запуск усіх тестів
-```
-dotnet build
-dotnet test
-```
+### Приклади curl (контракт `/api/v1/orders` і `ProblemDetails`)
 
-# Перевірка, що у .cs та .razor файлах Web немає localhost
-```
-grep -rn "localhost" src/Web --include="*.cs" --include="*.razor"
-```
-### Приклади curl (перевірка контракту, сортування та CORS)
 
-# Перевірка списку замовлень із пошуком та сортуванням на боці API (200 OK)
+# Створення замовлення (201 Created)
 ```
-curl -i "http://localhost:5080/api/orders?page=1&pageSize=20&sortBy=total&sortDir=desc"
+curl -i -X POST http://localhost:5080/api/v1/orders \
+  -H "Content-Type: application/json" \
+  -d '{"customer":"Назарій","note":"Лаб 13","lines":[{"productName":"Клавіатура","price":2500,"quantity":1}]}'
+  ```
+
+# Список замовлень (200 OK)
+```
+curl -i "http://localhost:5080/api/v1/orders?page=1&pageSize=20&sortBy=total&sortDir=desc"
 ```
 
-# Перевірка заголовка Access-Control-Allow-Origin для Web (200 OK)
+# Невалідне тіло (400 Bad Request + ProblemDetails)
 ```
-curl -i -H "Origin: http://localhost:5090" "http://localhost:5080/api/orders"
-```
+curl -i -X POST http://localhost:5080/api/v1/orders \
+  -H "Content-Type: application/json" \
+  -d '{"customer":"","lines":[]}'
+  ```
 
-# Перевірка неіснуючого замовлення (404 Not Found)
+# Неіснуючий id (404 Not Found + ProblemDetails)
 ```
-curl -i "http://localhost:5080/api/orders/no-such-id"
+curl -i "http://localhost:5080/api/v1/orders/no-such-id"
 ```
