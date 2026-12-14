@@ -1,4 +1,5 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
+using System.Globalization;
 using System.Reflection;
 using System.Text.Json;
 using Cli;
@@ -62,7 +63,8 @@ int? timeoutSeconds = (timeoutIndex >= 0 && timeoutIndex + 1 < args.Length && in
     : null;
 
 var useStream = args.Contains("--stream");
-var command = args.FirstOrDefault(a => !a.StartsWith("--") && a != importFilePath && a != timeoutSeconds?.ToString());
+var timeoutArg = timeoutSeconds?.ToString(CultureInfo.InvariantCulture);
+var command = args.FirstOrDefault(a => !a.StartsWith("--", StringComparison.Ordinal) && a != importFilePath && a != timeoutArg);
 
 try
 {
@@ -76,41 +78,47 @@ try
     switch (command ?? "report-top")
     {
         case "export":
-        {
-            var current = service.All();
-            if (current.Count == 0)
             {
-                foreach (var sample in SampleData.Orders())
+                var current = service.All();
+                if (current.Count == 0)
                 {
-                    if (store.GetById(sample.Id) is null)
-                        store.Add(sample);
-                }
-                current = service.All();
-            }
-            else
-            {
-                // Перезаписуємо файл у поточному форматі (атомарно через FileOrderStore)
-                store.Update(current[0]);
-            }
+                    foreach (var sample in SampleData.Orders())
+                    {
+                        if (store.GetById(sample.Id) is null)
+                        {
+                            store.Add(sample);
+                        }
+                    }
 
-            Console.WriteLine($"Експортовано {current.Count} записів.");
-            break;
-        }
+                    current = service.All();
+                }
+                else
+                {
+                    // Перезаписуємо файл у поточному форматі (атомарно через FileOrderStore)
+                    store.Update(current[0]);
+                }
+
+                Console.WriteLine($"Експортовано {current.Count} записів.");
+                break;
+            }
 
         case "import":
-        {
-            if (!File.Exists(dataFilePath))
             {
-                Console.WriteLine($"Файл даних ще не існує: {dataFilePath}. Спочатку виконайте команду 'export'.");
-                return;
-            }
+                if (!File.Exists(dataFilePath))
+                {
+                    Console.WriteLine($"Файл даних ще не існує: {dataFilePath}. Спочатку виконайте команду 'export'.");
+                    return;
+                }
 
-            var loaded = service.All();
-            Console.WriteLine($"Імпортовано з файлу {loaded.Count} записів:");
-            foreach (var o in loaded)
-                Console.WriteLine($" {o}");
-            break;
-        }
+                var loaded = service.All();
+                Console.WriteLine($"Імпортовано з файлу {loaded.Count} записів:");
+                foreach (var o in loaded)
+                {
+                    Console.WriteLine($" {o}");
+                }
+
+                break;
+            }
 
         case "report-top":
         case "report-high":
@@ -118,16 +126,16 @@ try
         case "report-sum":
         case "report-join":
         case "report-perf":
-        {
-            var items = service.All();
-            if (items.Count == 0)
             {
-                items = SampleData.Orders().ToList();
-            }
+                var items = service.All();
+                if (items.Count == 0)
+                {
+                    items = SampleData.Orders().ToList();
+                }
 
-            RunReport(command ?? "report-top", items, currency);
-            break;
-        }
+                RunReport(command ?? "report-top", items, currency);
+                break;
+            }
 
         default:
             Console.WriteLine("Доступні команди: export | import | --file <шлях> [--timeout <сек>] [--stream] | report-top | report-high | report-groups | report-sum | report-join | report-perf");
@@ -157,7 +165,9 @@ static async Task RunAsyncImportAsync(OrderService service, string dataPath, int
     using var timeoutCts = new CancellationTokenSource();
 
     if (timeoutSeconds is > 0)
+    {
         timeoutCts.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds.Value));
+    }
 
     using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(userCts.Token, timeoutCts.Token);
 
@@ -175,13 +185,13 @@ static async Task RunAsyncImportAsync(OrderService service, string dataPath, int
         if (useStream)
         {
             var streamProgress = new Progress<int>(count => Console.Write($"\rОброблено потоково: {count}"));
-            added = await service.ImportStreamAsync(importer, dataPath, linkedCts.Token, streamProgress);
+            added = await service.ImportStreamAsync(importer, dataPath, streamProgress, linkedCts.Token);
             Console.WriteLine();
         }
         else
         {
             var percentProgress = new Progress<int>(p => Console.Write($"\rПрогрес імпорту: {p}%"));
-            added = await service.ImportAsync(importer, dataPath, linkedCts.Token, percentProgress);
+            added = await service.ImportAsync(importer, dataPath, percentProgress, linkedCts.Token);
             Console.WriteLine();
         }
 
@@ -212,7 +222,10 @@ static void RunReport(string command, IReadOnlyList<Order> items, string currenc
         case "report-groups":
             Console.WriteLine("--- ГРУПУВАННЯ ЗА СТАТУСОМ ---");
             foreach (var g in ReportService.ByStatus(items))
+            {
                 Console.WriteLine($" {g.Key,-10} позицій: {g.Count,3}    сумарно: {g.TotalAmount,9:F2} {currency}");
+            }
+
             break;
         case "report-sum":
             Console.WriteLine("--- ПІДСУМКИ ---");
@@ -222,7 +235,10 @@ static void RunReport(string command, IReadOnlyList<Order> items, string currenc
         case "report-join":
             Console.WriteLine("--- ЗВЕДЕНИЙ ЗВІТ (JOIN) ---");
             foreach (var j in ReportService.JoinedOrderLines(items).Take(15))
+            {
                 Console.WriteLine($" {j.OrderId,-10} {j.ProductName,-25} {j.Price,8:F2} {currency} x {j.Quantity}");
+            }
+
             break;
         case "report-perf":
             RunPerformanceTest();
@@ -233,7 +249,9 @@ static void RunReport(string command, IReadOnlyList<Order> items, string currenc
 static void Print(IReadOnlyList<OrderReportLine> lines, string currency)
 {
     foreach (var l in lines)
+    {
         Console.WriteLine($" {l.Id,-10} {l.Status,-10} {l.Total,9:F2} {currency}  | {l.Note}");
+    }
 }
 
 static void RunPerformanceTest()

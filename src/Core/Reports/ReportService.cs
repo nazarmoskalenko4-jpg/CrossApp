@@ -20,7 +20,7 @@ public static class ReportService
 
     // 2.1) Топ-N з використанням власного методу розширення (Додаткове завдання 2)
     public static IReadOnlyList<OrderReportLine> TopByTotalCustom(IEnumerable<Order> source, int n) =>
-        source.TopBy(o => o.Total, n) 
+        source.TopBy(o => o.Total, n)
               .Select(o => new OrderReportLine(o.Id, o.Status.ToString(), o.Total, o.Note))
               .ToList();
 
@@ -38,7 +38,7 @@ public static class ReportService
                     group o by o.Status.ToString() into g
                     orderby g.Sum(x => x.Total) descending
                     select new GroupSummary(g.Key, g.Count(), g.Sum(x => x.Total));
-        
+
         return query.ToList();
     }
 
