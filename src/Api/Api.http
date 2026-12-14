@@ -4,14 +4,14 @@
 GET {{baseUrl}}/health
 
 ### 2. Список замовлень з пагінацією
-GET {{baseUrl}}/api/orders?page=1&pageSize=10
+GET {{baseUrl}}/api/v1/orders?page=1&pageSize=10
 
 ### 3. Пошук замовлень
-GET {{baseUrl}}/api/orders?page=1&pageSize=10&search=ORD
+GET {{baseUrl}}/api/v1/orders?page=1&pageSize=10&search=ORD
 
 ### 4. Створити замовлення (201 Created)
 # @name createOrder
-POST {{baseUrl}}/api/orders
+POST {{baseUrl}}/api/v1/orders
 Content-Type: application/json
 
 {
@@ -27,13 +27,13 @@ Content-Type: application/json
 @orderId = {{createOrder.response.body.id}}
 
 ### 5. Отримати створене замовлення (200 OK)
-GET {{baseUrl}}/api/orders/{{orderId}}
+GET {{baseUrl}}/api/v1/orders/{{orderId}}
 
 ### 6. Отримати суму замовлення (200 OK)
-GET {{baseUrl}}/api/orders/{{orderId}}/total
+GET {{baseUrl}}/api/v1/orders{{orderId}}/total
 
 ### 7. Оновити замовлення (200 OK)
-PUT {{baseUrl}}/api/orders/{{orderId}}
+PUT {{baseUrl}}/api/v1/orders/{{orderId}}
 Content-Type: application/json
 
 {
@@ -45,7 +45,7 @@ Content-Type: application/json
 }
 
 ### 8. Невалідний POST (400 ValidationProblemDetails)
-POST {{baseUrl}}/api/orders
+POST {{baseUrl}}/api/v1/orders
 Content-Type: application/json
 
 {
@@ -56,7 +56,7 @@ Content-Type: application/json
 }
 
 ### 9. Невалідний JSON-тип (400 Bad Request, не 500)
-POST {{baseUrl}}/api/orders
+POST {{baseUrl}}/api/v1/orders
 Content-Type: application/json
 
 {
@@ -67,13 +67,13 @@ Content-Type: application/json
 }
 
 ### 10. Підтвердити замовлення (200 OK)
-POST {{baseUrl}}/api/orders/{{orderId}}/confirm
+POST {{baseUrl}}/api/v1/orders/{{orderId}}/confirm
 
 ### 11. Повторне підтвердження (409 Conflict — DomainException)
-POST {{baseUrl}}/api/orders/{{orderId}}/confirm
+POST {{baseUrl}}/api/v1/orders/{{orderId}}/confirm
 
 ### 12. Видалити замовлення (204 No Content)
-DELETE {{baseUrl}}/api/orders/{{orderId}}
+DELETE {{baseUrl}}/api/v1/orders/{{orderId}}
 
 ### 13. Перевірка після видалення (404 Not Found)
-GET {{baseUrl}}/api/orders/{{orderId}}
+GET {{baseUrl}}/api/v1/orders/{{orderId}}

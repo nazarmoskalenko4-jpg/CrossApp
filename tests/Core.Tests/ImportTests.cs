@@ -1,5 +1,4 @@
 using System.Runtime.CompilerServices;
-using Core;
 using Core.Abstractions;
 using Core.Domain;
 using Core.Services;
@@ -18,7 +17,7 @@ public sealed class ImportTests
         var service = new OrderService(new InMemoryOrderStore());
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
-            () => service.ImportAsync(new JsonOrderImporter(), "any.json", cts.Token));
+            () => service.ImportAsync(new JsonOrderImporter(), "any.json", ct: cts.Token));
     }
 
     [Fact]
@@ -44,7 +43,9 @@ public sealed class ImportTests
         finally
         {
             if (File.Exists(tempFile))
+            {
                 File.Delete(tempFile);
+            }
         }
     }
 
@@ -75,7 +76,9 @@ public sealed class ImportTests
         finally
         {
             if (File.Exists(tempFile))
+            {
                 File.Delete(tempFile);
+            }
         }
     }
 
@@ -91,7 +94,7 @@ public sealed class ImportTests
         var slowImporter = new SlowFakeImporter(delayMs: 500);
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
-            () => service.ImportAsync(slowImporter, "fake.json", linkedCts.Token));
+            () => service.ImportAsync(slowImporter, "fake.json", ct: linkedCts.Token));
 
         Assert.True(timeoutCts.IsCancellationRequested);
         Assert.False(userCts.IsCancellationRequested);
@@ -122,7 +125,9 @@ public sealed class ImportTests
         finally
         {
             if (File.Exists(tempFile))
+            {
                 File.Delete(tempFile);
+            }
         }
     }
 

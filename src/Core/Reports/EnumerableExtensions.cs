@@ -7,7 +7,7 @@ public static class EnumerableExtensions
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(keySelector);
-        
+
         return source.OrderByDescending(keySelector).Take(n);
     }
 }

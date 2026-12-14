@@ -76,10 +76,10 @@ public sealed class OrderService(IOrderStore store, IEnumerable<INotificationSin
 
     // Крок 4 + Додаткове 3 (IProgress<int>)
     public async Task<int> ImportAsync(
-        IOrderImporter importer,
-        string path,
-        CancellationToken ct = default,
-        IProgress<int>? progress = null)
+     IOrderImporter importer,
+     string path,
+     IProgress<int>? progress = null,
+     CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(importer);
         var items = await importer.LoadAsync(path, ct);
@@ -109,10 +109,10 @@ public sealed class OrderService(IOrderStore store, IEnumerable<INotificationSin
 
     // Додаткове завдання 1: потоковий імпорт через await foreach
     public async Task<int> ImportStreamAsync(
-        IOrderImporter importer,
-        string path,
-        CancellationToken ct = default,
-        IProgress<int>? progress = null)
+    IOrderImporter importer,
+    string path,
+    IProgress<int>? progress = null,
+    CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(importer);
         var added = 0;

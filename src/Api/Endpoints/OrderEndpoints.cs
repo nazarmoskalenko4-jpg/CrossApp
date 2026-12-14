@@ -10,11 +10,13 @@ namespace Api.Endpoints;
 
 public static class OrderEndpoints
 {
+    private const string RoutePrefix = "/api/v1/orders";
+
     public static void MapOrders(this WebApplication app)
     {
-        var group = app.MapGroup("/api/orders").WithTags("Orders");
+        var group = app.MapGroup(RoutePrefix).WithTags("Orders");
 
-        // GET /api/orders?page=1&pageSize=20&search=...&sortBy=createdAt&sortDir=desc
+        // GET /api/v1/orders?page=1&pageSize=20&search=...&sortBy=createdAt&sortDir=desc
         group.MapGet("/", (
             IOrderStore store,
             CancellationToken ct,
@@ -71,8 +73,8 @@ public static class OrderEndpoints
         })
         .WithSummary("Отримати список замовлень із пагінацією, пошуком та сортуванням");
 
-        // GET /api/orders/{id}
-        group.MapGet("/{id}", Results<Ok<OrderResponseDto>, NotFound> (
+        // GET /api/v1/orders/{id}
+        group.MapGet("/{id}", Results<Ok<OrderResponseDto>, ProblemHttpResult> (
             string id,
             IOrderStore store,
             CancellationToken ct) =>
@@ -81,12 +83,13 @@ public static class OrderEndpoints
 
             return store.GetById(id) is { } found
                 ? TypedResults.Ok(found.ToApiDto())
-                : TypedResults.NotFound();
+                : OrderNotFound(id);
         })
+        .ProducesProblem(StatusCodes.Status404NotFound)
         .WithSummary("Отримати замовлення за ідентифікатором");
 
-        // GET /api/orders/{id}/total
-        group.MapGet("/{id}/total", Results<Ok<OrderTotalResponse>, NotFound> (
+        // GET /api/v1/orders/{id}/total
+        group.MapGet("/{id}/total", Results<Ok<OrderTotalResponse>, ProblemHttpResult> (
             string id,
             IOrderStore store,
             CancellationToken ct) =>
@@ -94,7 +97,9 @@ public static class OrderEndpoints
             ct.ThrowIfCancellationRequested();
 
             if (store.GetById(id) is not { } found)
-                return TypedResults.NotFound();
+            {
+                return OrderNotFound(id);
+            }
 
             var response = new OrderTotalResponse(
                 Id: found.Id,
@@ -104,9 +109,10 @@ public static class OrderEndpoints
 
             return TypedResults.Ok(response);
         })
+        .ProducesProblem(StatusCodes.Status404NotFound)
         .WithSummary("Отримати підсумкову суму замовлення");
 
-        // POST /api/orders
+        // POST /api/v1/orders
         group.MapPost("/", Created<OrderResponseDto> (
             SaveOrderRequest request,
             IOrderStore store,
@@ -123,14 +129,14 @@ public static class OrderEndpoints
             }
 
             store.Add(created);
-            return TypedResults.Created($"/api/orders/{created.Id}", created.ToApiDto());
+            return TypedResults.Created($"{RoutePrefix}/{created.Id}", created.ToApiDto());
         })
         .AddEndpointFilter<ValidationFilter<SaveOrderRequest>>()
         .ProducesValidationProblem()
         .WithSummary("Створити нове замовлення");
 
-        // PUT /api/orders/{id}
-        group.MapPut("/{id}", Results<Ok<OrderResponseDto>, NotFound> (
+        // PUT /api/v1/orders/{id}
+        group.MapPut("/{id}", Results<Ok<OrderResponseDto>, ProblemHttpResult> (
             string id,
             SaveOrderRequest request,
             IOrderStore store,
@@ -140,7 +146,9 @@ public static class OrderEndpoints
 
             var existing = store.GetById(id);
             if (existing is null)
-                return TypedResults.NotFound();
+            {
+                return OrderNotFound(id);
+            }
 
             // Якщо замовлення Confirmed/Cancelled -> DomainException -> 409 Conflict
             existing.EnsureEditable();
@@ -161,11 +169,12 @@ public static class OrderEndpoints
         })
         .AddEndpointFilter<ValidationFilter<SaveOrderRequest>>()
         .ProducesValidationProblem()
+        .ProducesProblem(StatusCodes.Status404NotFound)
         .ProducesProblem(StatusCodes.Status409Conflict)
         .WithSummary("Повністю оновити замовлення у статусі Draft");
 
-        // POST /api/orders/{id}/confirm
-        group.MapPost("/{id}/confirm", Results<Ok<OrderResponseDto>, NotFound> (
+        // POST /api/v1/orders/{id}/confirm
+        group.MapPost("/{id}/confirm", Results<Ok<OrderResponseDto>, ProblemHttpResult> (
             string id,
             IOrderStore store,
             CancellationToken ct) =>
@@ -174,7 +183,9 @@ public static class OrderEndpoints
 
             var existing = store.GetById(id);
             if (existing is null)
-                return TypedResults.NotFound();
+            {
+                return OrderNotFound(id);
+            }
 
             // Повторне підтвердження -> DomainException -> 409 Conflict
             existing.Confirm();
@@ -182,11 +193,12 @@ public static class OrderEndpoints
 
             return TypedResults.Ok(existing.ToApiDto());
         })
+        .ProducesProblem(StatusCodes.Status404NotFound)
         .ProducesProblem(StatusCodes.Status409Conflict)
         .WithSummary("Підтвердити замовлення");
 
-        // DELETE /api/orders/{id}
-        group.MapDelete("/{id}", Results<NoContent, NotFound> (
+        // DELETE /api/v1/orders/{id}
+        group.MapDelete("/{id}", Results<NoContent, ProblemHttpResult> (
             string id,
             IOrderStore store,
             CancellationToken ct) =>
@@ -195,8 +207,15 @@ public static class OrderEndpoints
 
             return store.Remove(id)
                 ? TypedResults.NoContent()
-                : TypedResults.NotFound();
+                : OrderNotFound(id);
         })
+        .ProducesProblem(StatusCodes.Status404NotFound)
         .WithSummary("Видалити замовлення");
     }
+
+    private static ProblemHttpResult OrderNotFound(string id) =>
+        TypedResults.Problem(
+            statusCode: StatusCodes.Status404NotFound,
+            title: "Order not found",
+            detail: $"Замовлення з id '{id}' не знайдено.");
 }
