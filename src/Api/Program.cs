@@ -17,6 +17,7 @@ builder.Services.ConfigureHttpJsonOptions(o =>
     o.SerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.CamelCase);
 
 builder.Services.AddOpenApi();
+builder.Services.AddHealthChecks();
 builder.Services.AddProblemDetails();
 builder.Services.AddExceptionHandler<DomainExceptionHandler>();
 
@@ -34,11 +35,18 @@ builder.Services.AddScoped<IValidator<SaveOrderRequest>, SaveOrderRequestValidat
 
 var raw = builder.Configuration.GetConnectionString("AppDb") ?? "Data Source=data/app.db";
 var csb = new SqliteConnectionStringBuilder(raw);
-if (!Path.IsPathRooted(csb.DataSource))
+if (!string.Equals(csb.DataSource, ":memory:", StringComparison.OrdinalIgnoreCase))
 {
-    var full = Path.Combine(builder.Environment.ContentRootPath, csb.DataSource);
-    Directory.CreateDirectory(Path.GetDirectoryName(full)!);
-    csb.DataSource = full;
+    if (!Path.IsPathRooted(csb.DataSource))
+    {
+        csb.DataSource = Path.Combine(builder.Environment.ContentRootPath, csb.DataSource);
+    }
+
+    var dbDir = Path.GetDirectoryName(csb.DataSource);
+    if (!string.IsNullOrEmpty(dbDir))
+    {
+        Directory.CreateDirectory(dbDir);
+    }
 }
 
 builder.Services.AddDbContext<AppDbContext>(o => o.UseSqlite(csb.ConnectionString));
@@ -48,16 +56,13 @@ var app = builder.Build();
 
 using (var scope = app.Services.CreateScope())
 {
-    if (app.Environment.IsDevelopment())
-    {
-        scope.ServiceProvider.GetRequiredService<AppDbContext>().Database.Migrate();
-    }
+    scope.ServiceProvider.GetRequiredService<AppDbContext>().Database.Migrate();
 }
 
 app.UseExceptionHandler();
 app.UseStatusCodePages();
 
-if (app.Environment.IsDevelopment())
+if (app.Environment.IsDevelopment() || app.Configuration.GetValue<bool>("OpenApi:Enabled"))
 {
     app.MapOpenApi();
     app.MapScalarApiReference();
@@ -65,9 +70,7 @@ if (app.Environment.IsDevelopment())
 
 app.UseCors("web");
 
-app.MapGet("/health", () => TypedResults.Ok(new { status = "ok" }))
-    .WithTags("System")
-    .WithSummary("Перевірка стану API");
+app.MapHealthChecks("/health");
 
 app.MapOrders();
 

@@ -494,3 +494,16 @@ secrets.json
 *.db
 *.db-shm
 *.db-wal
+
+# Docker та локальні змінні середовища
+.env
+secrets.json
+
+# Бази даних SQLite
+*.db
+*.db-shm
+*.db-wal
+data/*.db
+data/*.db-shm
+data/*.db-wal
+!data/.gitkeep
