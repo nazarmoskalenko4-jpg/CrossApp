@@ -144,3 +144,25 @@ curl -i -X POST http://localhost:5080/api/v1/orders \
 ```
 curl -i "http://localhost:5080/api/v1/orders/no-such-id"
 ```
+
+
+### Перевірка `/health`, CRUD і персистентності (Docker, порт 8080)
+
+# Перевірка стану API (200 OK, Healthy)
+```
+curl -i http://localhost:8080/health
+```
+
+# Створення замовлення (201 Created)
+```
+curl -i -X POST http://localhost:8080/api/v1/orders \
+  -H "Content-Type: application/json" \
+  -d '{"customer":"Тест","note":"Захист","lines":[{"productName":"Миша","price":1000,"quantity":1}]}'
+  ```
+
+# Перевірка файлу БД на хості, перезапуск API і повторний GET
+```
+ls -lh data/app.db
+docker compose restart api
+curl -s http://localhost:8080/api/v1/orders
+```
